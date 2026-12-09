@@ -1,0 +1,3 @@
+COUNT 2
+STU0001:Mona Adel:250
+STU0002:Karim Hassan:-5

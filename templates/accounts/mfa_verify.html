@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Two-step verification{% endblock %}
+{% block content %}
+<h1>Two-step verification</h1>
+<p>Enter the 6-digit code from your authenticator app.</p>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Verify</button>
+</form>
+{% endblock %}

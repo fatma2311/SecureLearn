@@ -1,0 +1,85 @@
+"""
+Shared input validation rules (Lecture 3: allow lists; Lecture 4: length/byte limits).
+
+The idea from Lecture 3: "define what good data looks like and reject everything else".
+Each rule below is an allow list: a regular expression of the ONLY characters and format
+we accept. All patterns use fullmatch-style anchors (^...$) and fixed upper bounds, so a
+long input cannot make the regex slow (Lecture 9: CPU exhaustion / ReDoS).
+
+Free-text fields (descriptions, feedback) cannot use a strict character allow list, so for
+them we limit length, reject control characters, and rely on output encoding when they
+are displayed (Lecture 8).
+"""
+import re
+
+from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
+from django.utils.deconstruct import deconstructible
+
+# ---- allow-list patterns -------------------------------------------------
+USERNAME_PATTERN = r"^[A-Za-z0-9_.]{3,30}$"
+PERSON_NAME_PATTERN = r"^[^\W\d_]+(?:[ '\-][^\W\d_]+){0,4}$"   # letters (any language), single spaces/'/-
+COURSE_CODE_PATTERN = r"^[A-Z]{2,4}[0-9]{3}$"                    # e.g. CSS404
+TITLE_PATTERN = r"^[\w .,:;'()&/+#\-]{3,120}$"
+PHONE_PATTERN = r"^\+?[0-9]{8,15}$"
+NATIONAL_ID_PATTERN = r"^[0-9]{14}$"                             # fictional 14-digit ID
+SEARCH_PATTERN = r"^[\w .\-']{0,50}$"
+
+validate_username = RegexValidator(
+    USERNAME_PATTERN, "Username: 3-30 characters, letters, digits, dot or underscore only.")
+validate_person_name = RegexValidator(
+    PERSON_NAME_PATTERN, "Names may contain letters, single spaces, apostrophes and hyphens only.")
+validate_course_code = RegexValidator(
+    COURSE_CODE_PATTERN, "Course code: 2-4 capital letters followed by 3 digits, e.g. CSS404.")
+validate_title = RegexValidator(
+    TITLE_PATTERN, "Title: 3-120 characters; letters, digits, spaces and . , : ; ' ( ) & / + # - only.")
+validate_phone = RegexValidator(PHONE_PATTERN, "Phone: 8-15 digits, optional leading +.")
+validate_national_id = RegexValidator(NATIONAL_ID_PATTERN, "National ID: exactly 14 digits.")
+validate_search = RegexValidator(
+    SEARCH_PATTERN, "Search: up to 50 letters, digits, spaces, dots, hyphens or apostrophes.")
+
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def validate_no_control_chars(value):
+    """Reject invisible control characters (NUL bytes etc.) in free text. Newlines and tabs are allowed."""
+    if CONTROL_CHARS.search(value):
+        raise ValidationError("Text contains characters that are not allowed.")
+
+
+@deconstructible
+class MaxBytesValidator:
+    """
+    Lecture 4: check the ENCODED size in bytes, not the number of characters.
+    One Arabic letter is 2 bytes in UTF-8, so 100 characters can be 200 bytes.
+    (A class instead of a closure so Django migrations can store it.)
+    """
+
+    def __init__(self, limit):
+        self.limit = limit
+
+    def __call__(self, value):
+        if len(value.encode("utf-8")) > self.limit:
+            raise ValidationError(f"Text is too long (maximum {self.limit} bytes).")
+
+    def __eq__(self, other):
+        return isinstance(other, MaxBytesValidator) and other.limit == self.limit
+
+
+def max_bytes_validator(limit):
+    return MaxBytesValidator(limit)
+
+
+def validate_page_number(raw_value, last_page):
+    """
+    Lecture 4 index boundary check: a page number must be an integer inside 1..last_page.
+    Anything else (negative, zero, huge, not a number) falls back to page 1.
+    """
+    if raw_value is None or not str(raw_value).isdigit() or len(str(raw_value)) > 6:
+        return 1
+    page = int(raw_value)
+    if page < 1:
+        return 1
+    if page > last_page:
+        return last_page
+    return page

@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}About{% endblock %}
+{% block content %}
+<h1>About SecureLearn</h1>
+<p>Students enroll in courses, download learning materials and submit assignments.
+   Instructors manage their courses and grade submissions. Administrators manage accounts,
+   enrollments and watch the security monitor.</p>
+<h2>Security at a glance</h2>
+<ul>
+  <li>Passwords are stored as salted PBKDF2 hashes; instructors and administrators use two-step verification.</li>
+  <li>Every page checks your role and your access to the specific course on the server.</li>
+  <li>Uploaded files are checked, renamed, stored privately and verified with SHA-256 when downloaded.</li>
+  <li>The site only works over HTTPS and sends strict security headers.</li>
+</ul>
+{% endblock %}

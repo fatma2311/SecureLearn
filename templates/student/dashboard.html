@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}My courses{% endblock %}
+{% block content %}
+<h1>Welcome, {{ user.first_name }}</h1>
+<h2>My courses</h2>
+{% if enrollments %}
+<table>
+  <tr><th>Code</th><th>Title</th><th></th></tr>
+  {% for enrollment in enrollments %}
+  <tr><td>{{ enrollment.course.code }}</td>
+      <td><a href="{% url 'courses:course_detail' enrollment.course.id %}">{{ enrollment.course.title }}</a></td>
+      <td><form method="post" action="{% url 'courses:unenroll' enrollment.course.id %}" class="inline confirm" data-confirm="Leave this course?">
+            {% csrf_token %}<button type="submit" class="link-button">Leave</button></form></td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>You are not enrolled in any course yet. <a href="{% url 'courses:catalog' %}">Browse the catalog</a>.</p>
+{% endif %}
+<h2>Upcoming assignments</h2>
+<table>
+  <tr><th>Course</th><th>Assignment</th><th>Due</th><th>Status</th></tr>
+  {% for assignment in upcoming %}
+  <tr><td>{{ assignment.course.code }}</td>
+      <td><a href="{% url 'assignments:detail' assignment.id %}">{{ assignment.title }}</a></td>
+      <td>{{ assignment.due_at|date:"Y-m-d H:i" }}</td>
+      <td>{% if assignment.id in submitted_ids %}Submitted{% else %}Not submitted{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="4">No assignments.</td></tr>{% endfor %}
+</table>
+{% endblock %}

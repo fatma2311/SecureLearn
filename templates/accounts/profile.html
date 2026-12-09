@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}My profile{% endblock %}
+{% block content %}
+<h1>My profile</h1>
+<table class="details">
+  <tr><th>Username</th><td>{{ user.username }}</td></tr>
+  <tr><th>Role</th><td>{{ user.get_role_display }}</td></tr>
+  <tr><th>National ID</th><td>{{ user.masked_national_id }} <small>(stored encrypted, only last 4 digits shown)</small></td></tr>
+  <tr><th>Two-step verification</th>
+      <td>{% if user.mfa_enabled %}On{% if not user.mfa_required %} - <a href="{% url 'accounts:mfa_disable' %}">turn off</a>{% endif %}
+          {% else %}Off - <a href="{% url 'accounts:mfa_setup' %}">turn on</a>{% endif %}</td></tr>
+</table>
+<h2>Edit details</h2>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Save</button>
+</form>
+<p><a href="{% url 'accounts:password_change' %}">Change password</a></p>
+{% endblock %}

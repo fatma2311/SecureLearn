@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<h1>Log in</h1>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Continue</button>
+</form>
+<p><a href="{% url 'accounts:password_reset' %}">Forgot your password?</a></p>
+{% endblock %}

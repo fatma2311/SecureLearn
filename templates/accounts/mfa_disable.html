@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Turn off two-step verification{% endblock %}
+{% block content %}
+<h1>Turn off two-step verification</h1>
+<p>For your security, type your current password to confirm.</p>
+<form method="post" class="card">
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit" class="danger">Turn off</button>
+</form>
+{% endblock %}

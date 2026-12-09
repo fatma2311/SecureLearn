@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Set up two-step verification{% endblock %}
+{% block content %}
+<h1>Set up two-step verification</h1>
+<ol>
+  <li>Open an authenticator app (Google Authenticator, Microsoft Authenticator, ...).</li>
+  <li>Scan this QR code, or type the setup key by hand.</li>
+  <li>Enter the 6-digit code the app shows.</li>
+</ol>
+<img class="qr" src="{{ qr_code }}" alt="QR code for the authenticator app" width="200" height="200">
+<p>Setup key: <code>{{ secret }}</code></p>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Turn on</button>
+</form>
+{% endblock %}

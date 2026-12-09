@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Register{% endblock %}
+{% block content %}
+<h1>Create an account</h1>
+<p class="note">Use fictional data only. Instructor accounts must be approved by an administrator.</p>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <p class="note">Password: at least 12 characters, with letters and digits, not a common password.</p>
+  <button type="submit">Register</button>
+</form>
+{% endblock %}

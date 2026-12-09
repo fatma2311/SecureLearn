@@ -1,0 +1,53 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SecureLearn{% endblock %} | SecureLearn</title>
+  {# Only files from our own origin: no inline styles or scripts, so CSP can block injected ones #}
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <script src="{% static 'js/app.js' %}" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="{% url 'public:home' %}">SecureLearn</a>
+  <nav>
+    {% if user.is_authenticated %}
+      {# Menu links are for convenience only. Every page checks the role again on the server. #}
+      {% if user.is_student %}
+        <a href="{% url 'courses:student_dashboard' %}">My courses</a>
+        <a href="{% url 'courses:catalog' %}">Course catalog</a>
+        <a href="{% url 'assignments:my_grades' %}">My grades</a>
+      {% elif user.is_instructor %}
+        <a href="{% url 'courses:instructor_dashboard' %}">My teaching</a>
+        <a href="{% url 'courses:course_create' %}">New course</a>
+        <a href="{% url 'courses:catalog' %}">Catalog</a>
+      {% elif user.is_admin_role %}
+        <a href="{% url 'security:admin_dashboard' %}">Overview</a>
+        <a href="{% url 'security:users' %}">Users</a>
+        <a href="{% url 'security:courses' %}">Courses</a>
+        <a href="{% url 'security:enrollments' %}">Enrollments</a>
+        <a href="{% url 'security:events' %}">Security monitor</a>
+      {% endif %}
+      <a href="{% url 'accounts:profile' %}">{{ user.username }}</a>
+      <form method="post" action="{% url 'accounts:logout' %}" class="inline">
+        {% csrf_token %}<button type="submit" class="link-button">Log out</button>
+      </form>
+    {% else %}
+      <a href="{% url 'public:about' %}">About</a>
+      <a href="{% url 'accounts:login' %}">Log in</a>
+      <a href="{% url 'accounts:register' %}">Register</a>
+    {% endif %}
+  </nav>
+</header>
+<main>
+  {% if messages %}
+    <ul class="messages">
+      {% for message in messages %}<li class="msg-{{ message.tags }}">{{ message }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer>SecureLearn - CSS404 Secure Programming course project. All data is fictional.</footer>
+</body>
+</html>

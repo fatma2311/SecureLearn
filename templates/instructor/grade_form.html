@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Grade submission{% endblock %}
+{% block content %}
+<h1>Grade: {{ submission.assignment.title }}</h1>
+<p>Student: {{ submission.student.get_full_name }} |
+   File: <a href="{% url 'assignments:submission_download' submission.id %}">{{ submission.original_name }}</a></p>
+<form method="post" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Save grade</button>
+</form>
+{% endblock %}

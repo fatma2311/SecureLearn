@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Upload material{% endblock %}
+{% block content %}
+<h1>Upload material to {{ course.code }}</h1>
+<form method="post" enctype="multipart/form-data" class="card validate" novalidate>
+  {% csrf_token %}
+  {% include 'partials/form.html' %}
+  <button type="submit">Upload</button>
+</form>
+{% endblock %}

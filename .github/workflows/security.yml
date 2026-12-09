@@ -1,0 +1,41 @@
+# DevSecOps pipeline (Lecture 5): every push runs SAST, SCA and the security test suite.
+# A finding of medium/high severity, a vulnerable dependency or a failing test blocks the change.
+name: security-checks
+on: [push, pull_request]
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: securelearn_app
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: securelearn
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only-not-a-real-secret-key-0123456789abcdefghijklmnop
+      DB_PASSWORD: ci-only-password
+      FIELD_ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      CLAMSCAN_PATH: /usr/bin/clamscan
+      CLAMSCAN_DATABASE: security/clamav/eicar_test.ndb
+      USE_HTTPS_REDIRECT: "False"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system tools
+        run: sudo apt-get update && sudo apt-get install -y clamav valgrind
+      - name: Install dependencies (hash-checked)
+        run: pip install --require-hashes -r requirements.txt && pip install bandit semgrep pip-audit
+      - name: SAST - Bandit (fail on medium or high)
+        run: bandit -ll -r accounts courses assignments security config
+      - name: SAST - Semgrep (project rules)
+        run: semgrep scan --config security/semgrep_rules.yml --error --metrics off .
+      - name: SCA - pip-audit
+        run: pip-audit -r requirements.txt --require-hashes
+      - name: Security test suite (includes the C exercise)
+        run: python manage.py test tests -v 2

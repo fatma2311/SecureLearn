@@ -1,0 +1,4 @@
+COUNT 104755300
+STU0001:Mona Adel:80
+STU0002:Karim Hassan:72
+STU0003:Layla Mostafa:95

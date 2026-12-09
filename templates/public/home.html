@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>SecureLearn</h1>
+  <p>A secure learning management system: courses, learning materials, assignments and grades,
+     built to demonstrate the secure programming techniques of CSS404.</p>
+  {% if user.is_authenticated %}
+    <a class="button" href="{% url 'accounts:dashboard' %}">Go to my dashboard</a>
+  {% else %}
+    <a class="button" href="{% url 'accounts:login' %}">Log in</a>
+    <a class="button secondary" href="{% url 'accounts:register' %}">Create a student account</a>
+  {% endif %}
+</section>
+{% endblock %}

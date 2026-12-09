@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}{{ assignment.title }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'courses:course_detail' course.id %}">&larr; {{ course.code }}</a></p>
+<h1>{{ assignment.title }}</h1>
+<p class="meta">Due {{ assignment.due_at|date:"Y-m-d H:i" }} | {{ assignment.max_points }} points
+   {% if not assignment.is_open %}| <strong>Closed</strong>{% endif %}</p>
+<div class="description">{{ assignment.instructions|linebreaksbr }}</div>
+
+{% if can_manage %}
+  <div class="actions">
+    <a class="button" href="{% url 'assignments:edit' assignment.id %}">Edit</a>
+    <form method="post" action="{% url 'assignments:delete' assignment.id %}" class="inline confirm" data-confirm="Delete this assignment and all submissions?">
+      {% csrf_token %}<button type="submit" class="danger">Delete</button></form>
+  </div>
+  <h2>Submissions</h2>
+  <table>
+    <tr><th>Student</th><th>File</th><th>Submitted</th><th>Grade</th><th></th></tr>
+    {% for submission in submissions %}
+    <tr><td>{{ submission.student.get_full_name }} ({{ submission.student.username }})</td>
+        <td><a href="{% url 'assignments:submission_download' submission.id %}">{{ submission.original_name }}</a></td>
+        <td>{{ submission.submitted_at|date:"Y-m-d H:i" }}</td>
+        <td>{% if submission.grade is not None %}{{ submission.grade }} / {{ assignment.max_points }}{% else %}-{% endif %}</td>
+        <td><a href="{% url 'assignments:grade' submission.id %}">Grade</a></td></tr>
+    {% empty %}<tr><td colspan="5">No submissions yet.</td></tr>{% endfor %}
+  </table>
+{% else %}
+  <h2>My submission</h2>
+  {% if my_submission %}
+    <p>Submitted <a href="{% url 'assignments:submission_download' my_submission.id %}">{{ my_submission.original_name }}</a>
+       on {{ my_submission.submitted_at|date:"Y-m-d H:i" }}.</p>
+    {% if my_submission.grade is not None %}
+      <p><strong>Grade: {{ my_submission.grade }} / {{ assignment.max_points }}</strong></p>
+      <div class="description">{{ my_submission.feedback|linebreaksbr }}</div>
+    {% endif %}
+  {% endif %}
+  {% if assignment.is_open %}{% if not my_submission or my_submission.grade is None %}
+  <form method="post" action="{% url 'assignments:submit' assignment.id %}" enctype="multipart/form-data" class="card validate" novalidate>
+    {% csrf_token %}
+    {% include 'partials/form.html' %}
+    <button type="submit">{% if my_submission %}Replace submission{% else %}Submit{% endif %}</button>
+  </form>
+  {% endif %}{% endif %}
+{% endif %}
+{% endblock %}

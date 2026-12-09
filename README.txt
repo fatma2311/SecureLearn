@@ -1,0 +1,151 @@
+SecureLearn - A Secure Role-Based Learning Management System
+CSS404 Secure Programming - Course Project - Group XX
+===========================================================================
+
+SecureLearn is a browser-based learning platform. Students enroll in courses, download learning
+materials, submit assignments and see their grades. Instructors manage their own courses,
+materials and assignments and grade submissions. Administrators manage accounts, courses and
+enrollments and watch the security monitor. The project demonstrates the secure programming
+techniques of Lectures 3-9. ALL DATA IN THIS PROJECT IS FICTIONAL.
+
+Tested with: Ubuntu 24.04 (also inside WSL2 on Windows), Python 3.12/3.13, PostgreSQL 16,
+Django 6.1.4, Google Chrome / Firefox.
+
+---------------------------------------------------------------------------
+1. DEMONSTRATION ACCOUNTS (fictional)
+---------------------------------------------------------------------------
+Password for every account:  SecureLearn#2026
+
+  Username            Role           MFA (TOTP)   MFA setup key (type into an authenticator app)
+  admin.demo          Administrator  required     BVV3UQHCAEQD6UFRGY5YMVDRN22W45O2
+  dr.sara             Instructor     required     YUTEOSQHRMJYKRUD2WIF6GMOSQOS2LKE
+  dr.omar             Instructor     required     YVXRLWKNLMXSHFNTKPK2WQG3G76W2I2Q
+  student.mona        Student        off          -
+  student.karim       Student        off          -
+  student.layla       Student        off          -
+  pending.instructor  Instructor     -            (inactive: waits for admin approval)
+
+MFA codes: add the setup key to Google/Microsoft Authenticator ("enter a setup key", time based),
+or on the demo machine run:   python manage.py demo_totp dr.sara
+(demo_totp only works when DEMO_TOOLS_ENABLED=True in .env)
+
+Demo data: CSS404 Secure Programming and CSS301 Database Systems (dr.sara), MTH201 Discrete
+Mathematics (dr.omar, only 2 seats); 3 PDF materials; 4 assignments; student.mona has a graded
+submission.
+
+---------------------------------------------------------------------------
+2. INSTALLATION (Ubuntu / WSL2)
+---------------------------------------------------------------------------
+Windows users: install WSL2 first (PowerShell as administrator:  wsl --install -d Ubuntu-24.04)
+and run every command below inside Ubuntu. Linux is needed for the file-permission and
+least-privilege features of Lecture 7.
+
+2.1 System packages
+    sudo apt update
+    sudo apt install -y python3 python3-venv python3-pip postgresql clamav build-essential valgrind openssl
+    sudo freshclam            # downloads the official ClamAV virus signatures (needs internet)
+
+2.2 Dedicated service account (Lecture 7: least privilege - the app never runs as root)
+    sudo adduser --system --group --home /home/securelearn securelearn
+    sudo cp -r 01_Source_Code/SecureLearn /home/securelearn/
+    sudo chown -R securelearn:securelearn /home/securelearn/SecureLearn
+    sudo -u securelearn -s       # open a shell as that user; continue there
+    cd /home/securelearn/SecureLearn
+
+2.3 Python environment (dependencies are verified by SHA-256 hash - Lecture 9)
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install --require-hashes -r requirements.txt
+
+2.4 PostgreSQL database with a least-privilege role (run as your normal sudo user)
+    sudo -u postgres psql
+      CREATE ROLE securelearn_app LOGIN PASSWORD 'choose-a-strong-password' NOSUPERUSER NOCREATEROLE CREATEDB;
+      CREATE DATABASE securelearn OWNER securelearn_app;
+      REVOKE ALL ON DATABASE securelearn FROM PUBLIC;
+      \q
+    (CREATEDB is only needed so `manage.py test` can create its temporary test database.
+     Alternatively restore the schema and data from 02_Database/ - see section 5.)
+
+2.5 Configuration (.env)
+    cp .env.example .env
+    chmod 600 .env
+    Fill in .env. Generate the secret values with:
+      python3 -c "import secrets; print(secrets.token_urlsafe(50))"                           # DJANGO_SECRET_KEY
+      python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # FIELD_ENCRYPTION_KEYS=1:<key>
+    For an offline demo without `freshclam`, set:
+      CLAMSCAN_DATABASE=/home/securelearn/SecureLearn/security/clamav/eicar_test.ndb
+    and DEMO_TOOLS_ENABLED=True.
+
+2.6 Database tables, static files, demo data
+    python manage.py migrate
+    python manage.py collectstatic --noinput
+    python manage.py seed_demo
+
+2.7 HTTPS certificate for localhost (self-signed; the browser warns once)
+    mkdir -p certs
+    openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=localhost" \
+        -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+        -keyout certs/localhost.key -out certs/localhost.crt
+    chmod 600 certs/localhost.key
+    (Optional: `mkcert localhost 127.0.0.1` creates a certificate your browser trusts.)
+
+---------------------------------------------------------------------------
+3. RUNNING
+---------------------------------------------------------------------------
+    gunicorn -c gunicorn.conf.py config.wsgi
+    Open  https://localhost:8443/   (accept the self-signed certificate warning once)
+
+gunicorn.conf.py sets HTTPS, 3 workers, a 30 s request timeout, header limits and umask 077.
+Django's development server (`python manage.py runserver`) does NOT support HTTPS; with it you
+must set USE_HTTPS_REDIRECT=False and log in will not work because cookies are Secure-only.
+Use Gunicorn.
+
+---------------------------------------------------------------------------
+4. TESTS AND SECURITY TOOLS
+---------------------------------------------------------------------------
+    python manage.py test tests -v 2          # 35 automated tests (TC-01 ... TC-36), ~30 s
+    cd c_exercise && make && ./run_tests.sh   # Lecture 4 C exercise (see c_exercise/README.md)
+    bandit -r accounts courses assignments security config -x "*/migrations/*"   # SAST
+    semgrep scan --config security/semgrep_rules.yml --metrics off .            # SAST (project rules)
+    semgrep scan --config p/django --config p/python .                          # SAST (public rules, needs internet)
+    pip-audit -r requirements.txt --require-hashes                              # SCA
+    OWASP ZAP 2.16 against https://127.0.0.1:8443/ (see 04_Security_Testing_Report.pdf)   # DAST
+    python3 security/demos/tempfile_demo.py   # Lecture 7 temp-file / symlink demo
+The same checks run automatically on every push in .github/workflows/security.yml.
+
+Useful management commands:
+    python manage.py generate_key        new AES-256 key
+    python manage.py rotate_keys         re-encrypt all encrypted fields with the first key in .env
+    python manage.py demo_totp <user>    current MFA code (demo machines only)
+    python manage.py createsuperuser     create an extra administrator account
+
+---------------------------------------------------------------------------
+5. DATABASE FILES (02_Database)
+---------------------------------------------------------------------------
+    schema.sql       structure only (tables, keys, constraints, indexes)
+    sample_data.sql  fictional demo data (passwords are PBKDF2 hashes, personal fields are AES-GCM
+                     ciphertext - they can only be read with the encryption key used when the dump
+                     was made, so prefer `python manage.py seed_demo` on a new installation)
+    ERD.png          entity-relationship diagram
+
+---------------------------------------------------------------------------
+6. PROJECT STRUCTURE
+---------------------------------------------------------------------------
+    config/         settings (all security settings are commented), URLs, WSGI, API URL list
+    accounts/       user model, registration, login + MFA, lockout, roles, profile, profile API
+    courses/        courses, enrollments, materials (upload/download), course API
+    assignments/    assignments, submissions, grading
+    security/       event log, encryption, secure file handling, validators, middleware,
+                    admin pages, CSV import, Semgrep rules, ClamAV test signature, demos
+    templates/      HTML templates (auto-escaped)       static/  CSS + one JS file (no inline JS)
+    tests/          security test suite, one file per lecture
+    c_exercise/     Lecture 4 C/C++ memory-safety exercise
+    .github/        CI pipeline (Lecture 5 DevSecOps)
+
+---------------------------------------------------------------------------
+7. GROUP MEMBERS (fill in before submission)
+---------------------------------------------------------------------------
+    Member 1 (Project leader) - [Name] - [Student ID]
+    Member 2                  - [Name] - [Student ID]
+    Member 3                  - [Name] - [Student ID]
+    Member 4                  - [Name] - [Student ID]

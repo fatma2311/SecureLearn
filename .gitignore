@@ -1,0 +1,42 @@
+# secrets and keys (Lecture 6)
+.env
+certs/
+*.key
+# runtime data
+private_storage/
+logs/
+staticfiles/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# C exercise build output
+c_exercise/vulnerable_*
+c_exercise/secure
+c_exercise/secure_asan
+c_exercise/results/
+.gunicorn/
+
+# Local configuration and secrets
+.env.*
+!.env.example
+*.bak
+*.pem
+*.p12
+*.pfx
+
+# Local databases and test artifacts
+*.sqlite3
+.coverage
+.pytest_cache/
+.coverage.*
+htmlcov/
+*.log
+*.part
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% block title %}Security monitor{% endblock %}
+{% block content %}
+<h1>Security monitor</h1>
+<form method="get" class="search validate" novalidate>
+  {% include 'partials/form.html' %}
+  <button type="submit">Filter</button>
+</form>
+<table class="events">
+  <tr><th>Time</th><th>Category</th><th>Severity</th><th>Event</th><th>User</th><th>IP</th><th>Path</th><th>Details</th></tr>
+  {% for event in page %}
+  <tr class="sev-{{ event.severity }}"><td>{{ event.created_at|date:"Y-m-d H:i:s" }}</td><td>{{ event.category }}</td>
+      <td>{{ event.severity }}</td><td>{{ event.event_type }}</td><td>{{ event.username }}</td>
+      <td>{{ event.ip_address|default:"" }}</td><td>{{ event.path }}</td><td>{{ event.details }}</td></tr>
+  {% empty %}<tr><td colspan="8">No events match.</td></tr>{% endfor %}
+</table>
+{% include 'partials/pagination.html' %}
+{% endblock %}

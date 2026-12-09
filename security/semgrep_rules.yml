@@ -1,0 +1,102 @@
+# SecureLearn Semgrep rules (Lecture 5: SAST that enforces OUR secure coding standard).
+# Run:  semgrep scan --config security/semgrep_rules.yml --metrics off .
+# With internet access you can add the public rule sets:  --config p/django --config p/python
+rules:
+  - id: no-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: "L9: eval()/exec() run text as code. Use a safe parser (json, csv, ast.literal_eval)."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: no-pickle-or-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: "L9: pickle/yaml.load can execute code while parsing untrusted data."
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load(...)
+
+  - id: no-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "L8: OS command injection. Pass an argument list and keep shell=False."
+    pattern-either:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: subprocess-needs-timeout
+    languages: [python]
+    severity: WARNING
+    message: "L9: every external program call needs a timeout."
+    patterns:
+      - pattern: subprocess.run(...)
+      - pattern-not: subprocess.run(..., timeout=$T, ...)
+
+  - id: no-raw-sql
+    languages: [python]
+    severity: ERROR
+    message: "L8: use the ORM (parameterized). raw()/extra()/cursor SQL with string formatting allows SQL injection."
+    pattern-either:
+      - pattern: $MODEL.objects.raw(...)
+      - pattern: $QS.extra(...)
+      - pattern: $CURSOR.execute(f"...", ...)
+      - pattern: $CURSOR.execute("..." % ..., ...)
+      - pattern: $CURSOR.execute("..." + ..., ...)
+      - pattern: $CURSOR.execute("...".format(...), ...)
+
+  - id: no-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: "L8: mark_safe/format_html on user data turns off output encoding (XSS)."
+    pattern-either:
+      - pattern: django.utils.safestring.mark_safe(...)
+      - pattern: mark_safe(...)
+
+  - id: no-csrf-exempt
+    languages: [python]
+    severity: ERROR
+    message: "L8: csrf_exempt removes CSRF protection."
+    pattern: django.views.decorators.csrf.csrf_exempt
+
+  - id: no-safe-filter-or-autoescape-off
+    languages: [generic]
+    severity: ERROR
+    message: "L8: '|safe' or autoescape off in a template disables HTML encoding (XSS)."
+    paths:
+      include: ["*.html"]
+    pattern-either:
+      - pattern: "|safe"
+      - pattern: "{% autoescape off %}"
+
+  - id: no-debug-true
+    languages: [python]
+    severity: ERROR
+    message: "L3: DEBUG=True shows stack traces and settings to users."
+    pattern: DEBUG = True
+
+  - id: no-hardcoded-secret-key
+    languages: [python]
+    severity: ERROR
+    message: "L6: secrets come from the environment (.env), never from source code."
+    pattern: SECRET_KEY = "..."
+
+  - id: no-weak-hash-for-security
+    languages: [python]
+    severity: WARNING
+    message: "L6: MD5/SHA-1 are too weak for security purposes. Use SHA-256 (integrity) or PBKDF2 (passwords)."
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+
+  - id: no-random-for-secrets
+    languages: [python]
+    severity: WARNING
+    message: "L6: the random module is predictable. Use secrets/os.urandom for tokens and keys."
+    pattern-either:
+      - pattern: random.random(...)
+      - pattern: random.randint(...)
+      - pattern: random.choice(...)

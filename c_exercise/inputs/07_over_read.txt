@@ -1,0 +1,3 @@
+COUNT 1
+STU0001:Mona Adel:80
+ECHO 500 Hi

@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}Enrollments{% endblock %}
+{% block content %}
+<h1>Enrollments</h1>
+<form method="get" class="search">
+  <label for="course-filter">Course</label>
+  <select id="course-filter" name="course">
+    <option value="">All courses</option>
+    {% for course in courses %}<option value="{{ course.id }}"{% if selected_course == course.id|stringformat:"s" %} selected{% endif %}>{{ course.code }}</option>{% endfor %}
+  </select>
+  <button type="submit">Filter</button>
+</form>
+<table>
+  <tr><th>Student</th><th>Course</th><th>Since</th><th></th></tr>
+  {% for enrollment in page %}
+  <tr><td>{{ enrollment.student.username }}</td><td>{{ enrollment.course.code }}</td>
+      <td>{{ enrollment.enrolled_at|date:"Y-m-d" }}</td>
+      <td><form method="post" action="{% url 'security:enrollment_remove' enrollment.id %}" class="inline confirm" data-confirm="Remove this enrollment?">{% csrf_token %}<button type="submit" class="link-button">Remove</button></form></td></tr>
+  {% empty %}<tr><td colspan="4">No enrollments.</td></tr>{% endfor %}
+</table>
+{% include 'partials/pagination.html' %}
+<h2>Bulk enroll from CSV</h2>
+<p class="note">First line must be <code>username,course_code</code>. Maximum 500 rows, 100 KB. All rows must be valid or nothing is imported.</p>
+<form method="post" action="{% url 'security:bulk_enroll' %}" enctype="multipart/form-data" class="card">
+  {% csrf_token %}
+  {% with form=bulk_form %}{% include 'partials/form.html' %}{% endwith %}
+  <button type="submit">Import</button>
+</form>
+{% endblock %}

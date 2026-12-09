@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block title %}{{ course.code }}{% endblock %}
+{% block content %}
+<h1>{{ course.code }} - {{ course.title }}</h1>
+<p class="meta">Instructor: {{ course.instructor.get_full_name }} | Seats: {{ course.seats_left }} left of {{ course.max_students }}</p>
+{# linebreaksbr runs AFTER auto-escaping, so user text can never become HTML #}
+<div class="description">{{ course.description|linebreaksbr }}</div>
+
+{% if is_enrolled is False and user.is_student %}
+  <form method="post" action="{% url 'courses:enroll' course.id %}">{% csrf_token %}<button type="submit">Enroll in this course</button></form>
+{% endif %}
+
+{% if can_manage %}
+<div class="actions">
+  <a class="button" href="{% url 'courses:course_edit' course.id %}">Edit course</a>
+  <a class="button" href="{% url 'courses:material_upload' course.id %}">Upload material</a>
+  <a class="button" href="{% url 'assignments:create' course.id %}">New assignment</a>
+  <form method="post" action="{% url 'courses:course_delete' course.id %}" class="inline confirm" data-confirm="Delete this course, its materials, assignments and submissions?">
+    {% csrf_token %}<button type="submit" class="danger">Delete course</button></form>
+</div>
+{% endif %}
+
+{% if can_view %}
+<h2>Learning materials</h2>
+<table>
+  <tr><th>Title</th><th>File</th><th>Size</th><th></th></tr>
+  {% for material in materials %}
+  <tr><td>{{ material.title }}</td>
+      <td><a href="{% url 'courses:material_download' material.id %}">{{ material.original_name }}</a></td>
+      <td>{{ material.size_bytes|filesizeformat }}</td>
+      <td>{% if can_manage %}<form method="post" action="{% url 'courses:material_delete' material.id %}" class="inline confirm" data-confirm="Delete this file?">
+            {% csrf_token %}<button type="submit" class="link-button">Delete</button></form>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="4">No materials yet.</td></tr>{% endfor %}
+</table>
+<h2>Assignments</h2>
+<table>
+  <tr><th>Title</th><th>Due</th><th>Points</th></tr>
+  {% for assignment in assignments %}
+  <tr><td><a href="{% url 'assignments:detail' assignment.id %}">{{ assignment.title }}</a></td>
+      <td>{{ assignment.due_at|date:"Y-m-d H:i" }}</td><td>{{ assignment.max_points }}</td></tr>
+  {% empty %}<tr><td colspan="3">No assignments yet.</td></tr>{% endfor %}
+</table>
+{% else %}
+<p class="note">Enroll in this course to see its materials and assignments.</p>
+{% endif %}
+{% endblock %}

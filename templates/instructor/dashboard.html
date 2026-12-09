@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}My teaching{% endblock %}
+{% block content %}
+<h1>My teaching</h1>
+<p><a class="button" href="{% url 'courses:course_create' %}">Create a course</a></p>
+<table>
+  <tr><th>Code</th><th>Title</th><th>Students</th><th>Assignments</th><th>Published</th></tr>
+  {% for course in courses %}
+  <tr><td>{{ course.code }}</td><td><a href="{% url 'courses:course_detail' course.id %}">{{ course.title }}</a></td>
+      <td>{{ course.student_count }} / {{ course.max_students }}</td><td>{{ course.assignment_count }}</td>
+      <td>{{ course.is_published|yesno:"Yes,No" }}</td></tr>
+  {% empty %}<tr><td colspan="5">You have no courses yet.</td></tr>{% endfor %}
+</table>
+<h2>Waiting for a grade</h2>
+<table>
+  <tr><th>Course</th><th>Assignment</th><th>Student</th><th></th></tr>
+  {% for submission in to_grade %}
+  <tr><td>{{ submission.assignment.course.code }}</td><td>{{ submission.assignment.title }}</td>
+      <td>{{ submission.student.get_full_name }}</td>
+      <td><a href="{% url 'assignments:grade' submission.id %}">Grade</a></td></tr>
+  {% empty %}<tr><td colspan="4">Nothing to grade.</td></tr>{% endfor %}
+</table>
+{% endblock %}

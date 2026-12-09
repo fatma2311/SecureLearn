@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1>
+<form method="get" class="search validate" novalidate>
+  {% include 'partials/form.html' %}
+  <button type="submit">Filter</button>
+</form>
+<table>
+  <tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>MFA</th><th>Actions</th></tr>
+  {% for account in page %}
+  <tr><td>{{ account.username }}</td><td>{{ account.get_full_name }}</td><td>{{ account.get_role_display }}</td>
+      <td>{{ account.is_active|yesno:"Active,Inactive" }}</td><td>{{ account.mfa_enabled|yesno:"On,Off" }}</td>
+      <td class="actions">
+        {% if account != user %}
+          {% if not account.is_active %}
+            <form method="post" action="{% url 'security:user_action' account.id 'approve' %}" class="inline">{% csrf_token %}<button type="submit">Approve / activate</button></form>
+          {% else %}
+            <form method="post" action="{% url 'security:user_action' account.id 'deactivate' %}" class="inline confirm" data-confirm="Deactivate this account?">{% csrf_token %}<button type="submit" class="danger">Deactivate</button></form>
+          {% endif %}
+          <form method="post" action="{% url 'security:user_action' account.id 'role' %}" class="inline">{% csrf_token %}
+            <select name="role">{% for value, label in role_form.fields.role.choices %}<option value="{{ value }}"{% if value == account.role %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            <button type="submit">Set role</button></form>
+          {% if account.mfa_enabled %}
+            <form method="post" action="{% url 'security:user_action' account.id 'reset_mfa' %}" class="inline confirm" data-confirm="Reset this user's two-step verification?">{% csrf_token %}<button type="submit">Reset MFA</button></form>
+          {% endif %}
+        {% else %}(you){% endif %}
+      </td></tr>
+  {% empty %}<tr><td colspan="6">No users found.</td></tr>{% endfor %}
+</table>
+{% include 'partials/pagination.html' %}
+{% endblock %}

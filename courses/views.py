@@ -1,0 +1,232 @@
+"""
+Course views for students and instructors.
+
+Every view starts with an access check:
+  @role_required(...)            -> which ROLE may use the page (RBAC)
+  course.can_manage / can_view   -> whether THIS user may touch THIS course (object level;
+                                    stops users from changing an id in the URL, also called IDOR)
+"""
+from django.contrib import messages
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from accounts.decorators import deny, role_required
+from accounts.models import User
+from assignments.models import Assignment, Submission
+from security.events import log_event
+from security.files import FileRejected, IntegrityFailure, delete_stored, read_verified, store_upload
+from security.helpers import file_download_response, paginate
+
+from .forms import CourseForm, MaterialUploadForm, SearchForm
+from .models import Course, Enrollment, Material
+
+STUDENT, INSTRUCTOR, ADMIN = User.ROLE_STUDENT, User.ROLE_INSTRUCTOR, User.ROLE_ADMIN
+
+
+def search_courses(query):
+    """
+    Search published courses by code or title.
+    The ORM turns this into a parameterized SQL query: the search text is sent to PostgreSQL
+    as a separate value, never pasted into the SQL string (Lecture 8: SQL injection).
+    """
+    courses = Course.objects.filter(is_published=True).select_related("instructor")
+    if query:
+        courses = courses.filter(Q(code__icontains=query) | Q(title__icontains=query))
+    return courses.annotate(student_count=Count("enrollments")).order_by("code")   # stable order for paging
+
+
+# ------------------------------------------------------------------ students
+@role_required(STUDENT)
+def student_dashboard(request):
+    enrollments = Enrollment.objects.filter(student=request.user).select_related("course")
+    course_ids = [e.course_id for e in enrollments]
+    upcoming = (Assignment.objects.filter(course_id__in=course_ids)
+                .select_related("course").order_by("due_at")[:10])
+    submitted_ids = set(Submission.objects.filter(student=request.user).values_list("assignment_id", flat=True))
+    return render(request, "student/dashboard.html",
+                  {"enrollments": enrollments, "upcoming": upcoming, "submitted_ids": submitted_ids})
+
+
+@role_required(STUDENT, INSTRUCTOR, ADMIN)
+def catalog(request):
+    form = SearchForm(request.GET or None)
+    query = ""
+    if form.is_bound:
+        if form.is_valid():
+            query = form.cleaned_data["q"]
+        else:
+            log_event(request, "invalid_input", "rejected search text")
+    page = paginate(request, search_courses(query), per_page=10)
+    enrolled_ids = set(Enrollment.objects.filter(student=request.user).values_list("course_id", flat=True))
+    return render(request, "student/catalog.html",
+                  {"form": form, "page": page, "query": query, "enrolled_ids": enrolled_ids})
+
+
+@role_required(STUDENT, INSTRUCTOR, ADMIN)
+def course_detail(request, course_id):
+    course = get_object_or_404(Course.objects.select_related("instructor"), pk=course_id)
+    if not course.is_published and not course.can_manage(request.user):
+        deny(request, f"unpublished course {course_id}")
+    can_view = course.can_view_content(request.user)
+    context = {
+        "course": course,
+        "can_view": can_view,
+        "can_manage": course.can_manage(request.user),
+        "is_enrolled": request.user.is_student and course.is_enrolled(request.user),
+        "materials": course.materials.all() if can_view else [],
+        "assignments": course.assignments.all() if can_view else [],
+    }
+    return render(request, "student/course_detail.html", context)
+
+
+@require_POST
+@role_required(STUDENT)
+def enroll(request, course_id):
+    # select_for_update locks the course row, so two students cannot take the last seat at the
+    # same moment (a check-then-act race condition, the database version of TOCTOU).
+    with transaction.atomic():
+        course = get_object_or_404(Course.objects.select_for_update(), pk=course_id, is_published=True)
+        if course.seats_left() <= 0:
+            messages.error(request, "This course is full.")
+            return redirect("courses:course_detail", course_id=course.id)
+        try:
+            Enrollment.objects.create(student=request.user, course=course)
+        except IntegrityError:
+            messages.info(request, "You are already enrolled.")
+            return redirect("courses:course_detail", course_id=course.id)
+    log_event(request, "enrollment_changed", f"enrolled in {course.code}")
+    messages.success(request, f"You are now enrolled in {course.code}.")
+    return redirect("courses:course_detail", course_id=course.id)
+
+
+@require_POST
+@role_required(STUDENT)
+def unenroll(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    deleted, _ = Enrollment.objects.filter(student=request.user, course=course).delete()
+    if deleted:
+        log_event(request, "enrollment_changed", f"left {course.code}")
+        messages.success(request, f"You left {course.code}.")
+    return redirect("courses:student_dashboard")
+
+
+@role_required(STUDENT, INSTRUCTOR, ADMIN)
+def material_download(request, material_id):
+    material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
+    # Authorization BEFORE touching the file system (Lecture 7)
+    if not material.course.can_view_content(request.user):
+        deny(request, f"download of material {material_id} without access")
+    try:
+        data = read_verified("materials", material.stored_name, material.sha256)
+    except IntegrityFailure:
+        log_event(request, "integrity_failed", f"material {material_id} hash mismatch")
+        messages.error(request, "This file failed an integrity check and cannot be downloaded.")
+        return redirect("courses:course_detail", course_id=material.course_id)
+    except FileNotFoundError:
+        messages.error(request, "The file is not available.")
+        return redirect("courses:course_detail", course_id=material.course_id)
+    log_event(request, "file_downloaded", f"material {material_id}")
+    return file_download_response(data, material.content_type, material.original_name)
+
+
+# ------------------------------------------------------------------ instructors
+@role_required(INSTRUCTOR)
+def instructor_dashboard(request):
+    courses = (Course.objects.filter(instructor=request.user)
+               .annotate(student_count=Count("enrollments", distinct=True),
+                         assignment_count=Count("assignments", distinct=True)))
+    to_grade = (Submission.objects.filter(assignment__course__instructor=request.user, grade__isnull=True)
+                .select_related("assignment", "student", "assignment__course")[:20])
+    return render(request, "instructor/dashboard.html", {"courses": courses, "to_grade": to_grade})
+
+
+@role_required(INSTRUCTOR, ADMIN)
+def course_create(request):
+    if not request.user.is_instructor:
+        deny(request, "only instructors create courses")
+    form = CourseForm(request.POST or None)
+    if request.method == "POST":
+        if form.is_valid():
+            course = form.save(commit=False)
+            course.instructor = request.user          # owner comes from the session, not from the form
+            course.save()
+            log_event(request, "course_changed", f"created {course.code}")
+            messages.success(request, "Course created.")
+            return redirect("courses:course_detail", course_id=course.id)
+        log_event(request, "invalid_input", "course form rejected: " + ",".join(form.errors.keys()))
+    return render(request, "instructor/course_form.html", {"form": form, "title": "Create course"})
+
+
+@role_required(INSTRUCTOR, ADMIN)
+def course_edit(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    if not course.can_manage(request.user):
+        deny(request, f"edit of course {course_id} by non-owner")
+    form = CourseForm(request.POST or None, instance=course)
+    if request.method == "POST":
+        if form.is_valid():
+            if form.cleaned_data["max_students"] < course.enrollments.count():
+                form.add_error("max_students", "Cannot be lower than the number of enrolled students.")
+            else:
+                form.save()
+                log_event(request, "course_changed", f"updated {course.code}")
+                messages.success(request, "Course updated.")
+                return redirect("courses:course_detail", course_id=course.id)
+        else:
+            log_event(request, "invalid_input", "course form rejected: " + ",".join(form.errors.keys()))
+    return render(request, "instructor/course_form.html", {"form": form, "title": f"Edit {course.code}"})
+
+
+@require_POST
+@role_required(INSTRUCTOR, ADMIN)
+def course_delete(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    if not course.can_manage(request.user):
+        deny(request, f"delete of course {course_id} by non-owner")
+    # remove the private files first, then the database rows
+    for material in course.materials.all():
+        delete_stored("materials", material.stored_name)
+    for submission in Submission.objects.filter(assignment__course=course):
+        delete_stored("submissions", submission.stored_name)
+    code = course.code
+    course.delete()
+    log_event(request, "course_changed", f"deleted {code}")
+    messages.success(request, f"Course {code} deleted.")
+    return redirect("accounts:dashboard")
+
+
+@role_required(INSTRUCTOR, ADMIN)
+def material_upload(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    if not course.can_manage(request.user):
+        deny(request, f"upload to course {course_id} by non-owner")
+    form = MaterialUploadForm(request.POST or None, request.FILES or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            stored = store_upload(form.cleaned_data["file"], "materials")
+        except FileRejected as error:
+            event = "malware_detected" if error.malware else "upload_rejected"
+            log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
+            form.add_error("file", str(error))
+        else:
+            Material.objects.create(course=course, title=form.cleaned_data["title"],
+                                    uploaded_by=request.user, **stored)
+            log_event(request, "file_uploaded", f"material for {course.code}: {stored['stored_name']}")
+            messages.success(request, "Material uploaded.")
+            return redirect("courses:course_detail", course_id=course.id)
+    return render(request, "instructor/material_form.html", {"form": form, "course": course})
+
+
+@require_POST
+@role_required(INSTRUCTOR, ADMIN)
+def material_delete(request, material_id):
+    material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
+    if not material.course.can_manage(request.user):
+        deny(request, f"delete of material {material_id} by non-owner")
+    delete_stored("materials", material.stored_name)
+    material.delete()
+    log_event(request, "file_deleted", f"material {material_id}")
+    messages.success(request, "Material deleted.")
+    return redirect("courses:course_detail", course_id=material.course_id)

@@ -1,0 +1,6 @@
+COUNT 3
+STU0001:Mona Adel:80
+STU0002:Karim Hassan:72
+STU0003:Layla Mostafa:95
+SHOW 1
+ECHO 5 Hello

@@ -1,0 +1,13 @@
+# Top-level runtime dependencies (each one is explained in the Technical Report, section 3).
+# requirements.txt is generated from this file with exact versions and SHA-256 hashes:
+#   pip-compile --generate-hashes requirements.in
+Django==6.1.4
+djangorestframework==3.18.3
+psycopg[binary]==3.3.10
+pyotp==2.12.4
+qrcode==8.2
+cryptography==50.0.1
+Pillow==13.0.0
+gunicorn==27.0.1
+python-dotenv==1.2.3
+whitenoise==6.12.0

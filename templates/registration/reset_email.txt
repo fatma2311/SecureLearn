@@ -1,0 +1,4 @@
+Someone asked to reset the SecureLearn password for {{ user.get_username }}.
+Open this link within the next hours to choose a new password:
+{{ protocol }}://{{ domain }}{% url 'accounts:password_reset_confirm' uidb64=uid token=token %}
+If it was not you, ignore this message.

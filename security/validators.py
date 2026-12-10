@@ -11,14 +11,14 @@ them we limit length, reject control characters, and rely on output encoding whe
 are displayed (Lecture 8).
 """
 import re
+import unicodedata
 
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import RegexValidator, validate_email
 from django.utils.deconstruct import deconstructible
 
 # ---- allow-list patterns -------------------------------------------------
 USERNAME_PATTERN = r"^[A-Za-z0-9_.]{3,30}$"
-PERSON_NAME_PATTERN = r"^[^\W\d_]+(?:[ '\-][^\W\d_]+){0,4}$"   # letters (any language), single spaces/'/-
 COURSE_CODE_PATTERN = r"^[A-Z]{2,4}[0-9]{3}$"                    # e.g. CSS404
 TITLE_PATTERN = r"^[\w .,:;'()&/+#\-]{3,120}$"
 PHONE_PATTERN = r"^\+?[0-9]{8,15}$"
@@ -27,8 +27,6 @@ SEARCH_PATTERN = r"^[\w .\-']{0,50}$"
 
 validate_username = RegexValidator(
     USERNAME_PATTERN, "Username: 3-30 characters, letters, digits, dot or underscore only.")
-validate_person_name = RegexValidator(
-    PERSON_NAME_PATTERN, "Names may contain letters, single spaces, apostrophes and hyphens only.")
 validate_course_code = RegexValidator(
     COURSE_CODE_PATTERN, "Course code: 2-4 capital letters followed by 3 digits, e.g. CSS404.")
 validate_title = RegexValidator(
@@ -68,6 +66,35 @@ class MaxBytesValidator:
 
 def max_bytes_validator(limit):
     return MaxBytesValidator(limit)
+
+
+def normalize_person_name(value):
+    """Normalize a name and validate its length and letter/mark groups."""
+    value = unicodedata.normalize("NFC", value.strip())
+    if len(value) > 50:
+        raise ValidationError("Name is too long (maximum 50 characters).", code="max_length")
+    parts = re.split(r"[ '\-]", value)
+    if len(parts) > 5 or any(
+        not part or not part[0].isalpha()
+        or any(unicodedata.category(char)[0] not in "LM" for char in part[1:])
+        for part in parts
+    ):
+        raise ValidationError(
+            "Use letters and attached marks, separated by single spaces, apostrophes or hyphens.",
+            code="invalid",
+        )
+    if len(value.encode("utf-8")) > 100:
+        raise ValidationError("Name is too long (maximum 100 UTF-8 bytes).", code="max_bytes")
+    return value
+
+
+def normalize_account_email(value):
+    """Validate the address that will actually be written to the account."""
+    value = value.strip().lower()
+    if len(value) > 254:
+        raise ValidationError("Email is too long (maximum 254 characters).", code="max_length")
+    validate_email(value)
+    return value
 
 
 def parse_positive_ascii_int(raw_value, *, max_value):

@@ -25,13 +25,21 @@ def text_input(pattern=None, maxlength=None, **extra):
     return forms.TextInput(attrs=attrs)
 
 
+class PersonNameField(forms.CharField):
+    def clean(self, value):
+        value = super().clean(value)
+        if value:
+            return v.normalize_person_name(value)
+        return value
+
+
 class RegistrationForm(forms.Form):
     ACCOUNT_TYPES = [(User.ROLE_STUDENT, "Student"), (User.ROLE_INSTRUCTOR, "Instructor (needs admin approval)")]
 
     username = forms.CharField(max_length=30, validators=[v.validate_username],
                                widget=text_input(v.USERNAME_PATTERN, 30, autocomplete="username"))
-    first_name = forms.CharField(max_length=50, validators=[v.validate_person_name, v.max_bytes_validator(100)])
-    last_name = forms.CharField(max_length=50, validators=[v.validate_person_name, v.max_bytes_validator(100)])
+    first_name = PersonNameField()
+    last_name = PersonNameField()
     email = forms.EmailField(max_length=254)
     account_type = forms.ChoiceField(choices=ACCOUNT_TYPES)      # allow list: admin is not a choice
     national_id = forms.CharField(label="National ID (fictional, 14 digits)", max_length=14,
@@ -51,7 +59,7 @@ class RegistrationForm(forms.Form):
         return username
 
     def clean_email(self):
-        email = self.cleaned_data["email"].lower()
+        email = v.normalize_account_email(self.cleaned_data["email"])
         if User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError("An account with this e-mail already exists.")
         return email
@@ -108,6 +116,8 @@ class PasswordConfirmForm(forms.Form):
 
 
 class ProfileForm(forms.ModelForm):
+    first_name = forms.CharField(required=False, strip=False)
+    last_name = forms.CharField(required=False, strip=False)
     phone = forms.CharField(required=False, max_length=16, validators=[v.validate_phone],
                             widget=text_input(v.PHONE_PATTERN, 16, inputmode="tel"))
 
@@ -117,13 +127,24 @@ class ProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["first_name"].validators += [v.validate_person_name]
-        self.fields["last_name"].validators += [v.validate_person_name]
         self.fields["email"].required = True
         self.fields["phone"].initial = self.instance.get_phone()
 
+    def _clean_name(self, field):
+        value = self.cleaned_data[field]
+        original = getattr(self.instance, field)
+        if self.add_prefix(field) not in self.data or value == original:
+            return original
+        return v.normalize_person_name(value)
+
+    def clean_first_name(self):
+        return self._clean_name("first_name")
+
+    def clean_last_name(self):
+        return self._clean_name("last_name")
+
     def clean_email(self):
-        email = self.cleaned_data["email"].lower()
+        email = v.normalize_account_email(self.cleaned_data["email"])
         if User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError("An account with this e-mail already exists.")
         return email

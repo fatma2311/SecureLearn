@@ -45,6 +45,16 @@ class ProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("An account with this e-mail already exists.")
         return value
 
+    def update(self, instance, validated_data):
+        update_fields = []
+        for field in ("first_name", "last_name", "email"):
+            if field in validated_data and validated_data[field] != getattr(instance, field):
+                setattr(instance, field, validated_data[field])
+                update_fields.append(field)
+        if update_fields:
+            instance.save(update_fields=update_fields)
+        return instance
+
 
 class ProfileAPI(generics.RetrieveUpdateAPIView):
     serializer_class = ProfileSerializer

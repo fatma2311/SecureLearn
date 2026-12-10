@@ -127,12 +127,16 @@ class ProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["email"].required = True
-        self.fields["phone"].initial = self.instance.get_phone()
+        self._original_profile = {field: getattr(self.instance, field) for field in self.Meta.fields}
+        self._original_phone = self.instance.get_phone()
+        self._prepared_phone_ciphertext = None
+        self._profile_saved = False
+        self.fields["email"].required = not self.is_bound or self.add_prefix("email") in self.data
+        self.fields["phone"].initial = self._original_phone
 
     def _clean_name(self, field):
         value = self.cleaned_data[field]
-        original = getattr(self.instance, field)
+        original = self._original_profile[field]
         if self.add_prefix(field) not in self.data or value == original:
             return original
         return v.normalize_person_name(value)
@@ -144,6 +148,8 @@ class ProfileForm(forms.ModelForm):
         return self._clean_name("last_name")
 
     def clean_email(self):
+        if self.add_prefix("email") not in self.data:
+            return self._original_profile["email"]
         email = v.normalize_account_email(self.cleaned_data["email"])
         if User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError("An account with this e-mail already exists.")
@@ -151,7 +157,21 @@ class ProfileForm(forms.ModelForm):
 
     def save(self, commit=True):
         user = super().save(commit=False)
-        user.set_phone(self.cleaned_data.get("phone", ""))
-        if commit:
-            user.save()
+        if self._profile_saved:
+            return user
+        update_fields = [
+            field for field, original in self._original_profile.items()
+            if self.cleaned_data[field] != original
+        ]
+        phone = self.cleaned_data["phone"]
+        if self.add_prefix("phone") in self.data and phone != self._original_phone:
+            if self._prepared_phone_ciphertext is None:
+                user.set_phone(phone)
+                self._prepared_phone_ciphertext = user.phone_encrypted
+            else:
+                user.phone_encrypted = self._prepared_phone_ciphertext
+            update_fields.append("phone_encrypted")
+        if commit and update_fields:
+            user.save(update_fields=update_fields)
+            self._profile_saved = True
         return user

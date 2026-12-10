@@ -70,16 +70,17 @@ def max_bytes_validator(limit):
     return MaxBytesValidator(limit)
 
 
+def parse_positive_ascii_int(raw_value, *, max_value):
+    """Parse a positive query value within the range and digit count of max_value."""
+    if not isinstance(raw_value, str) or not 0 < len(raw_value) <= len(str(max_value)):
+        return None
+    if not raw_value.isascii() or not raw_value.isdecimal():
+        return None
+    value = int(raw_value)
+    return value if 1 <= value <= max_value else None
+
+
 def validate_page_number(raw_value, last_page):
-    """
-    Lecture 4 index boundary check: a page number must be an integer inside 1..last_page.
-    Anything else (negative, zero, huge, not a number) falls back to page 1.
-    """
-    if raw_value is None or not str(raw_value).isdigit() or len(str(raw_value)) > 6:
-        return 1
-    page = int(raw_value)
-    if page < 1:
-        return 1
-    if page > last_page:
-        return last_page
-    return page
+    """Accept up to six digits and clamp valid pages to the available range."""
+    page = parse_positive_ascii_int(raw_value, max_value=999_999)
+    return min(page or 1, max(last_page, 1))

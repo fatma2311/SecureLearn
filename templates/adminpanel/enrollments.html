@@ -10,6 +10,9 @@
   </select>
   <button type="submit">Filter</button>
 </form>
+{% if invalid_course_filter %}
+<p role="alert">Invalid course filter. Choose a course from the list or select All courses.</p>
+{% endif %}
 <table>
   <tr><th>Student</th><th>Course</th><th>Since</th><th></th></tr>
   {% for enrollment in page %}

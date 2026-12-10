@@ -58,7 +58,8 @@ class AppMemorySafetyTests(SecureLearnTestCase):
         for number in range(30):
             Course.objects.create(code=f"TST{number:03d}", title=f"Test course {number}", instructor=self.sara)
         self.login_as(self.mona)
-        expected = {"-1": 1, "0": 1, "abc": 1, "99999": 4, "9" * 50: 1, "2": 2}
+        expected = {"-1": 1, "0": 1, "abc": 1, "99999": 4, "9" * 50: 1, "2": 2,
+                    "²": 1, "٢": 1, "999999": 4, "1000000": 1}
         for raw, page in expected.items():
             response = self.client.get(reverse("courses:catalog"), {"page": raw})
             self.assertEqual(response.status_code, 200, raw)

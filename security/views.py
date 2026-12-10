@@ -23,6 +23,7 @@ from .events import log_event
 from .forms import BulkEnrollForm, EventFilterForm, RoleForm, UserSearchForm
 from .helpers import paginate
 from .models import SecurityEvent
+from .validators import parse_positive_ascii_int
 
 ADMIN = User.ROLE_ADMIN
 
@@ -115,13 +116,19 @@ def course_list(request):
 @role_required(ADMIN)
 def enrollment_list(request):
     enrollments = Enrollment.objects.select_related("student", "course")
-    course_id = request.GET.get("course", "")
-    if course_id.isdigit():
-        enrollments = enrollments.filter(course_id=int(course_id))
+    raw_course_id = request.GET.get("course", "")
+    # Course uses BigAutoField, backed by a signed PostgreSQL bigint.
+    course_id = parse_positive_ascii_int(raw_course_id, max_value=2**63 - 1)
+    invalid_course_filter = bool(raw_course_id) and course_id is None
+    if invalid_course_filter:
+        enrollments = enrollments.none()
+    elif course_id is not None:
+        enrollments = enrollments.filter(course_id=course_id)
     return render(request, "adminpanel/enrollments.html", {
         "page": paginate(request, enrollments, 20),
         "courses": Course.objects.all(),
-        "selected_course": course_id,
+        "selected_course": str(course_id) if course_id is not None else "",
+        "invalid_course_filter": invalid_course_filter,
         "bulk_form": BulkEnrollForm(),
     })
 

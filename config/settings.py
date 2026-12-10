@@ -31,13 +31,13 @@ ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").sp
 
 INSTALLED_APPS = [
     # django.contrib.admin is deliberately NOT installed (L5: attack surface reduction).
+    "accounts",                               # takes precedence for createsuperuser
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
-    "accounts",
     "courses",
     "assignments",
     "security",

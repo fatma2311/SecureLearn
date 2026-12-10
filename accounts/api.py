@@ -5,10 +5,12 @@ Mass assignment prevention (Lecture 8): the serializer lists exactly which field
 username/role are read-only. Sending {"role": "admin"} or {"is_superuser": true} changes nothing.
 """
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework import generics, serializers
 
 from security.validators import normalize_account_email, normalize_person_name
 
+from .identity import identity_conflict
 from .models import User
 
 
@@ -62,3 +64,14 @@ class ProfileAPI(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user           # a user can only ever see/edit their own profile
+
+    def perform_update(self, serializer):
+        try:
+            with transaction.atomic(using=serializer.instance._state.db):
+                serializer.save()
+        except IntegrityError as error:
+            conflict = identity_conflict(error)
+            if conflict is None or conflict[0] != "email":
+                raise
+            field, message = conflict
+            raise serializers.ValidationError({field: [message]}) from error

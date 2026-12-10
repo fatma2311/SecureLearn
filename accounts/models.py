@@ -6,8 +6,11 @@ PBKDF2 hash produced by user.set_password(). The plaintext password is never sav
 """
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.db import models
+from django.db.models.functions import Upper
 
 from security.crypto import decrypt_text, encrypt_text
+
+from .identity import EMAIL_IDENTITY_CONSTRAINT, USERNAME_IDENTITY_CONSTRAINT
 
 
 class SecureLearnUserManager(UserManager):
@@ -35,6 +38,14 @@ class User(AbstractUser):
     mfa_last_counter = models.BigIntegerField(default=0)   # last 30-second window used: blocks code reuse
 
     objects = SecureLearnUserManager()
+
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            models.UniqueConstraint(Upper("username"), name=USERNAME_IDENTITY_CONSTRAINT),
+            models.UniqueConstraint(
+                Upper("email"), condition=~models.Q(email=""), name=EMAIL_IDENTITY_CONSTRAINT,
+            ),
+        ]
 
     # ---- role helpers -------------------------------------------------
     @property

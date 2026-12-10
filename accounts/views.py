@@ -15,6 +15,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
+from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.views.decorators.http import require_POST
@@ -23,6 +24,7 @@ from security.events import log_event
 
 from . import mfa
 from .forms import LoginForm, MFACodeForm, PasswordConfirmForm, ProfileForm, RegistrationForm
+from .identity import identity_conflict
 from .lockout import is_locked_out
 from .models import User
 
@@ -66,13 +68,21 @@ def register(request):
     form = RegistrationForm(request.POST or None)
     if request.method == "POST":
         if form.is_valid():
-            user = form.save()
-            log_event(request, "registration", f"role={user.role}", user=user)
-            if user.is_active:
-                messages.success(request, "Account created. You can log in now.")
+            try:
+                with transaction.atomic():
+                    user = form.save()
+            except IntegrityError as error:
+                conflict = identity_conflict(error)
+                if conflict is None:
+                    raise
+                form.add_error(*conflict)
             else:
-                messages.info(request, "Instructor account requested. An administrator must approve it first.")
-            return redirect("accounts:login")
+                log_event(request, "registration", f"role={user.role}", user=user)
+                if user.is_active:
+                    messages.success(request, "Account created. You can log in now.")
+                else:
+                    messages.info(request, "Instructor account requested. An administrator must approve it first.")
+                return redirect("accounts:login")
         log_event(request, "invalid_input", "registration form rejected: " + ",".join(form.errors.keys()))
     return render(request, "accounts/register.html", {"form": form})
 
@@ -213,9 +223,17 @@ def profile(request):
     form = ProfileForm(request.POST or None, instance=request.user)
     if request.method == "POST":
         if form.is_valid():
-            form.save()
-            messages.success(request, "Profile updated.")
-            return redirect("accounts:profile")
+            try:
+                with transaction.atomic(using=form.instance._state.db):
+                    form.save()
+            except IntegrityError as error:
+                conflict = identity_conflict(error)
+                if conflict is None or conflict[0] != "email":
+                    raise
+                form.add_error(*conflict)
+            else:
+                messages.success(request, "Profile updated.")
+                return redirect("accounts:profile")
         log_event(request, "invalid_input", "profile form rejected: " + ",".join(form.errors.keys()))
     return render(request, "accounts/profile.html", {"form": form})
 

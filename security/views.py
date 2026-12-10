@@ -8,14 +8,15 @@ gets HTTP 403 and an "access_denied" event, even though they never see a link to
 from datetime import timedelta
 
 from django.contrib import messages
-from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import role_required
 from accounts.models import User
+from courses.enrollment import EnrollmentRejected, add_enrollments, remove_enrollment
 from courses.models import Course, Enrollment
 
 from .csv_import import CSVRejected, parse_enrollment_csv
@@ -138,7 +139,12 @@ def enrollment_list(request):
 def enrollment_remove(request, enrollment_id):
     enrollment = get_object_or_404(Enrollment.objects.select_related("student", "course"), pk=enrollment_id)
     detail = f"removed {enrollment.student.username} from {enrollment.course.code}"
-    enrollment.delete()
+    try:
+        deleted = remove_enrollment(enrollment.course_id, enrollment.student_id, enrollment_id=enrollment_id)
+    except Course.DoesNotExist as error:
+        raise Http404 from error
+    if not deleted:
+        raise Http404
     log_event(request, "enrollment_changed", detail)
     messages.success(request, "Enrollment removed.")
     return redirect("security:enrollments")
@@ -153,23 +159,18 @@ def bulk_enroll(request):
         return redirect("security:enrollments")
     try:
         pairs = parse_enrollment_csv(form.cleaned_data["file"])
+        created, duplicates = add_enrollments(pairs)
     except CSVRejected as error:
         log_event(request, "invalid_input", f"bulk enroll CSV rejected: {error}")
         for message in error.errors[:10]:
             messages.error(request, message)
         return redirect("security:enrollments")
-
-    created = 0
-    with transaction.atomic():
-        for student, course in pairs:
-            try:
-                with transaction.atomic():
-                    Enrollment.objects.create(student=student, course=course)
-                    created += 1
-            except IntegrityError:
-                pass      # already enrolled: skip
+    except EnrollmentRejected as error:
+        log_event(request, "invalid_input", f"bulk enrollment rejected: {error}")
+        messages.error(request, str(error))
+        return redirect("security:enrollments")
     log_event(request, "bulk_enroll", f"{created} enrollments from {len(pairs)} rows")
-    messages.success(request, f"{created} new enrollments created ({len(pairs) - created} already existed).")
+    messages.success(request, f"{created} new enrollments created ({duplicates} duplicate rows skipped).")
     return redirect("security:enrollments")
 
 

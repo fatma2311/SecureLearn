@@ -6,9 +6,12 @@ Every view starts with an access check:
   course.can_manage / can_view   -> whether THIS user may touch THIS course (object level;
                                     stops users from changing an id in the URL, also called IDOR)
 """
+from contextlib import nullcontext
+
 from django.contrib import messages
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Count, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -19,6 +22,7 @@ from security.events import log_event
 from security.files import FileRejected, IntegrityFailure, delete_stored, read_verified, store_upload
 from security.helpers import file_download_response, paginate
 
+from .enrollment import EnrollmentRejected, add_enrollments, courses_for_update, remove_enrollment
 from .forms import CourseForm, MaterialUploadForm, SearchForm
 from .models import Course, Enrollment, Material
 
@@ -84,28 +88,31 @@ def course_detail(request, course_id):
 @require_POST
 @role_required(STUDENT)
 def enroll(request, course_id):
-    # select_for_update locks the course row, so two students cannot take the last seat at the
-    # same moment (a check-then-act race condition, the database version of TOCTOU).
-    with transaction.atomic():
-        course = get_object_or_404(Course.objects.select_for_update(), pk=course_id, is_published=True)
-        if course.seats_left() <= 0:
-            messages.error(request, "This course is full.")
-            return redirect("courses:course_detail", course_id=course.id)
-        try:
-            Enrollment.objects.create(student=request.user, course=course)
-        except IntegrityError:
+    try:
+        created, _ = add_enrollments([(request.user.pk, course_id)], require_published=True)
+    except Course.DoesNotExist as error:
+        raise Http404 from error
+    except EnrollmentRejected as error:
+        messages.error(request, str(error))
+    else:
+        if created:
+            code = Course.objects.filter(pk=course_id).values_list("code", flat=True).first()
+            label = code or f"course {course_id}"
+            log_event(request, "enrollment_changed", f"enrolled in {label}")
+            messages.success(request, f"You are now enrolled in {label}.")
+        else:
             messages.info(request, "You are already enrolled.")
-            return redirect("courses:course_detail", course_id=course.id)
-    log_event(request, "enrollment_changed", f"enrolled in {course.code}")
-    messages.success(request, f"You are now enrolled in {course.code}.")
-    return redirect("courses:course_detail", course_id=course.id)
+    return redirect("courses:course_detail", course_id=course_id)
 
 
 @require_POST
 @role_required(STUDENT)
 def unenroll(request, course_id):
     course = get_object_or_404(Course, pk=course_id)
-    deleted, _ = Enrollment.objects.filter(student=request.user, course=course).delete()
+    try:
+        deleted = remove_enrollment(course_id, request.user.pk)
+    except Course.DoesNotExist as error:
+        raise Http404 from error
     if deleted:
         log_event(request, "enrollment_changed", f"left {course.code}")
         messages.success(request, f"You left {course.code}.")
@@ -161,20 +168,27 @@ def course_create(request):
 
 @role_required(INSTRUCTOR, ADMIN)
 def course_edit(request, course_id):
-    course = get_object_or_404(Course, pk=course_id)
-    if not course.can_manage(request.user):
-        deny(request, f"edit of course {course_id} by non-owner")
-    form = CourseForm(request.POST or None, instance=course)
-    if request.method == "POST":
-        if form.is_valid():
-            if form.cleaned_data["max_students"] < course.enrollments.count():
+    editing = request.method == "POST"
+    with transaction.atomic() if editing else nullcontext():
+        course = get_object_or_404(courses_for_update() if editing else Course, pk=course_id)
+        authorized = course.can_manage(request.user)
+        original_capacity = course.max_students
+        form = CourseForm(request.POST if editing else None, instance=course)
+        valid_submission = authorized and editing and form.is_valid()
+        if valid_submission:
+            # An already-overfull course may keep or increase its capacity.
+            if form.cleaned_data["max_students"] < min(original_capacity, course.enrollments.count()):
                 form.add_error("max_students", "Cannot be lower than the number of enrolled students.")
             else:
                 form.save()
-                log_event(request, "course_changed", f"updated {course.code}")
-                messages.success(request, "Course updated.")
-                return redirect("courses:course_detail", course_id=course.id)
-        else:
+    if not authorized:
+        deny(request, f"edit of course {course_id} by non-owner")
+    if editing:
+        if not form.errors:
+            log_event(request, "course_changed", f"updated {course.code}")
+            messages.success(request, "Course updated.")
+            return redirect("courses:course_detail", course_id=course.id)
+        if not valid_submission:
             log_event(request, "invalid_input", "course form rejected: " + ",".join(form.errors.keys()))
     return render(request, "instructor/course_form.html", {"form": form, "title": f"Edit {course.code}"})
 

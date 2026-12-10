@@ -23,7 +23,7 @@
 </table>
 {% include 'partials/pagination.html' %}
 <h2>Bulk enroll from CSV</h2>
-<p class="note">First line must be <code>username,course_code</code>. Maximum 500 rows, 100 KB. All rows must be valid or nothing is imported.</p>
+<p class="note">Start with <code>username,course_code</code>. Include 1–500 data rows and keep the file within 100 KiB. Duplicate rows are skipped. If any new enrollment is invalid or a course has no seat available, no enrollments are added.</p>
 <form method="post" action="{% url 'security:bulk_enroll' %}" enctype="multipart/form-data" class="card">
   {% csrf_token %}
   {% with form=bulk_form %}{% include 'partials/form.html' %}{% endwith %}

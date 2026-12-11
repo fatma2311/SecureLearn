@@ -1,0 +1,46 @@
+# Database design, integrity, and transactional workflows
+
+## Schema and enforcement boundaries
+
+PostgreSQL stores seven domain entities. `User` owns identity, account state, and role. A `Course` references its instructor and owns enrollments, materials, and assignments. `Enrollment` links a user to a course, and `Submission` links a student to an assignment with file metadata and optional grading information. `Material` records uploaded-file metadata with an optional uploader, and `SecurityEvent` can retain an optional actor. The remaining eight tables provide Django account authorization, content types, migrations, or sessions. [Chen logical ERD](../database/logical-erd.svg) · [Physical schema](../database/physical-schema.md) · [Data dictionary](../database/data-dictionary.md)
+
+Primary and foreign keys, nullability, width, unique values or pairs, and configured check constraints are database controls. The database prevents duplicate student/course enrollments and duplicate assignment/student submission rows. It bounds the course capacity setting and numeric grade/assignment scales. Current enrollment eligibility, seat availability across records, the grade relative to its assignment’s maximum, and private-file access remain application rules. Direct SQL and new writer paths must respect these rules. `User` stores Django password hashes and versioned encrypted national ID, phone, and MFA secret values. Actual material and submission bytes remain in private storage, and stored metadata links each record to its validated file name and digest. [Integrity matrix](../database/integrity-matrix.md) · [User model](../../../accounts/models.py) · [Field encryption](../../../security/crypto.py) · [Schema-only SQL](../database/schema.sql)
+
+## Selective profile writes (M3-01)
+
+A stale HTML form or API object could overwrite administrative or authentication fields modified by a separate request. Deterministic checks recorded in `a6d30f4` showed that even empty API patches could write 16 user columns. `ProfileForm` now snapshots editable values before model-form validation mutates the instance. The form and `ProfileSerializer.update()` compare validated changes and save only allowed fields that differ. Omitted and unchanged legacy values remain untouched. A phone comparison uses the cleaned plaintext and retains ciphertext when the number did not change. Explicit clearing works, successful repeated form saves are no-ops, and a deferred `commit=False` save preserves the expected form lifecycle. [Profile form](../../../accounts/forms.py) · [Serializer](../../../accounts/api.py) · [Selective-write regressions](../../../tests/test_concurrent_profile_updates.py)
+
+`ProfileSerializer.update()` persists the explicit list only after evaluating the validated changes.
+
+```python
+if update_fields:
+    instance.save(update_fields=update_fields)
+```
+
+The tests check exact SQL write sets, independently updated columns, unchanged ciphertext, and the form’s failure and retry paths. Concurrent changes to the same field retain last-write-wins. Use a fresh form after an enclosing transaction rolls back and coordinate same-column key rotation and authentication writes with Member 4.
+
+## Case-insensitive identity uniqueness (M3-08)
+
+Case-insensitive application prechecks could both succeed before independently writing equivalent usernames or email addresses. PostgreSQL now enforces `UPPER(username)` uniqueness and `UPPER(email)` uniqueness for rows where `email <> ''`. The original exact username constraint and exact username login behavior are preserved. The application retains stored spelling and normalizes through its existing entry-point policies. Legacy blank emails remain representable. [User constraints](../../../accounts/models.py) · [Identity migration](../../../accounts/migrations/0002_identity_uniqueness.py)
+
+The migration uses the historical model and active connection alias. An account-table write lock covers duplicate preflight and index creation in the same atomic migration. Duplicate identities abort the migration using aggregate counts. Padded or whitespace-only values are flagged for operator review. Forward and reverse tests verify data preservation and the expected restored schema. [Migration regressions](../../../tests/test_identity_uniqueness_migration.py)
+
+Registration, HTML profile, API profile, and `createsuperuser` translate only recognized PostgreSQL `23505` identity violations after the relevant rollback. An unexpected integrity error retains its normal failure path, and a failed write has no success audit event. Tests cover prevalidated competing writes, case and Unicode behavior, legacy empty emails, CLI conflicts, and connection usability after rollback. Target collation and migration sequencing still require integration verification. [Conflict classifier](../../../accounts/identity.py) · [HTML views](../../../accounts/views.py) · [Administrative command](../../../accounts/management/commands/createsuperuser.py) · [Identity regressions](../../../tests/test_identity_uniqueness.py)
+
+## Enrollment and course capacity (M3-04)
+
+An unlocked capacity check could allocate the last seat twice, while administrative bulk enrollment and capacity edits could disagree about who counts. Enrollment writers acquire course rows first and student rows second, using ascending primary-key order within each set. The writer checks current course eligibility, existing pairs, student status, and available capacity while holding the locks. Existing and repeated pairs are duplicate no-ops. Ineligible new pairs and insufficient capacity reject the whole batch. Administrative staging on unpublished courses remains allowed. A capacity reduction below the current count is refused, and existing overcapacity data is retained without new seat allocations. Only the recognized `unique_enrollment` conflict is treated as a database duplicate. [Enrollment writer](../../../courses/enrollment.py) · [Course edits](../../../courses/views.py) · [Enrollment regressions](../../../tests/test_enrollment_capacity.py)
+
+Commit `982a337` records contention tests using independent PostgreSQL connections, observed blocking, and bounded waits. The capacity invariant relies on cooperating writers, including any future batch operations or administrative tools.
+
+## Submission and grade consistency (M3-02, M3-05)
+
+Concurrent first submissions and replacements could contend for one logical record. A grade submitted from an earlier revision could refer to a different file or overwrite intervening grading state. Selecting an assignment maximum independently of grading could also make a recorded grade inconsistent. The application extends the course-first protocol to course, actor, assignment, and submission rows, ordering locks by primary key in each entity type. Uploads are staged and inspected outside the database transaction. Under lock, `submit()` checks the actor, enrollment, deadline, current assignment, grading state, and expected file revision. Competing first submissions and stale replacements are rejected. Graded work cannot be replaced by the student. [Submission and grade views](../../../assignments/views.py) · [Lock and revision helpers](../../../assignments/writes.py)
+
+The grading form uses a signed token derived from the submission identity, file revision, and prior grade state. `grade_submission()` revalidates it under lock and updates only the grade, feedback, grader, and grading timestamp. File metadata and submission time remain intact. Assignment edits serialize with grading and reject a reduction below a recorded grade. Historical over-range grades require explicit resolution. [Contention and revision tests](../../../tests/test_submission_concurrency.py)
+
+## File and database consistency (M3-03)
+
+File-backed writers acquire the shared storage lock before the relevant database locks. `file_write()` owns a durable outer transaction. The code removes newly promoted files on a known rollback and retains them when commit status is uncertain. The original file remains until the database stops referencing it, with removal scheduled using `transaction.on_commit()`. Assignment and course deletion collect dependent material and submission names for the same post-commit treatment. Cleanup failure is recorded without turning a completed database change into a user-visible write failure. [File transaction helpers](../../../security/files.py) · [Course and material writers](../../../courses/views.py) · [Assignment writers](../../../assignments/views.py)
+
+Fault injection covers collisions, failed promotion or persistence, ambiguous commit, post-commit unlink failure, and recovery. The reconciliation command reports stale staging files, unreferenced finals, and missing references by default. Destructive application requires an explicit maintenance decision, an exclusive storage lock, and PostgreSQL reference-table locks. Pause uncoordinated writers before applying cleanup. The database and filesystem do not share a transaction, so the runbook covers retained or missing files after failures. [File consistency tests](../../../tests/test_file_consistency.py) · [Reconciliation command](../../../security/management/commands/reconcile_private_files.py) · [Recovery runbook](../database/operations.md)

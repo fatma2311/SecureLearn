@@ -5,6 +5,7 @@ generic error pages.
 Every admin view uses @role_required(ADMIN): a student or instructor who types /manage/...
 gets HTTP 403 and an "access_denied" event, even though they never see a link to it.
 """
+import re
 from datetime import timedelta
 
 from django.contrib import messages
@@ -25,6 +26,7 @@ from .helpers import paginate
 from .models import SecurityEvent
 
 ADMIN = User.ROLE_ADMIN
+COURSE_ID_FILTER = re.compile(r"[0-9]{1,9}")
 
 
 # ------------------------------------------------------------------ dashboard
@@ -116,8 +118,13 @@ def course_list(request):
 def enrollment_list(request):
     enrollments = Enrollment.objects.select_related("student", "course")
     course_id = request.GET.get("course", "")
-    if course_id.isdigit():
+    # M2-L8-22: str.isdigit() is True for "²" or Arabic-Indic digits that int() rejects or that
+    # are not real IDs, which caused HTTP 500. Only 1-9 ASCII digits are used; anything else
+    # (letters, Unicode digits, negative, too long) is ignored and the full list is shown.
+    if COURSE_ID_FILTER.fullmatch(course_id):
         enrollments = enrollments.filter(course_id=int(course_id))
+    else:
+        course_id = ""
     return render(request, "adminpanel/enrollments.html", {
         "page": paginate(request, enrollments, 20),
         "courses": Course.objects.all(),

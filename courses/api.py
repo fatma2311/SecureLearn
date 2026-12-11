@@ -8,6 +8,7 @@ GET /api/my/grades/          students only: their own graded submissions
 All are read-only, require login (session + CSRF), are rate limited, and only return
 explicitly listed fields (no password hashes, no encrypted fields, no internal file names).
 """
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import generics, permissions, serializers
 from rest_framework.exceptions import ValidationError
 
@@ -60,7 +61,7 @@ class CourseListAPI(generics.ListAPIView):
         query = self.request.query_params.get("q", "")
         try:
             validate_search(query)       # same allow list as the website search
-        except Exception:
+        except DjangoValidationError:    # only the validator's own error; real bugs still surface as 500
             raise ValidationError({"q": "Search may contain up to 50 letters, digits, spaces, . - ' only."})
         return search_courses(query)
 

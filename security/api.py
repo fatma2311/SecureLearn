@@ -1,7 +1,17 @@
-"""GET /api/admin/security-events/  - administrators only (Lecture 8: endpoint authorization)."""
+"""
+GET /api/admin/security-events/  - administrators only (Lecture 8: endpoint authorization).
+
+?category= filter policy (M2-L8-15):
+    missing or empty   -> all events
+    security / audit   -> only that category
+    anything else      -> HTTP 400 (it used to be ignored silently, returning every event)
+"""
 from rest_framework import generics, permissions, serializers
+from rest_framework.exceptions import ValidationError
 
 from .models import SecurityEvent
+
+EVENT_CATEGORIES = ("security", "audit")
 
 
 class IsAdminRole(permissions.BasePermission):
@@ -25,6 +35,8 @@ class SecurityEventsAPI(generics.ListAPIView):
     def get_queryset(self):
         events = SecurityEvent.objects.all()
         category = self.request.query_params.get("category", "")
-        if category in ("security", "audit"):         # allow list; anything else is ignored
-            events = events.filter(category=category)
-        return events
+        if category == "":
+            return events
+        if category not in EVENT_CATEGORIES:          # allow list; anything else is a client error
+            raise ValidationError({"category": "Use 'security' or 'audit', or leave it empty."})
+        return events.filter(category=category)

@@ -4,6 +4,7 @@ from contextlib import ExitStack
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
+from psycopg import sql
 
 from assignments.models import Submission
 from courses.models import Material
@@ -50,10 +51,12 @@ class Command(BaseCommand):
                 self.reconcile(age, apply=False)
                 return
             with private_storage_lock(exclusive=True), transaction.atomic(durable=True):
-                tables = ", ".join(connection.ops.quote_name(model._meta.db_table)
-                                   for model in (Submission, Material))
+                tables = sql.SQL(", ").join(
+                    sql.Identifier(model._meta.db_table) for model in (Submission, Material)
+                )
+                lock = sql.SQL("LOCK TABLE {} IN SHARE MODE NOWAIT").format(tables)
                 with connection.cursor() as cursor:
-                    cursor.execute(f"LOCK TABLE {tables} IN SHARE MODE NOWAIT")
+                    cursor.execute(lock)
                 self.reconcile(age, apply=True)
         except UnsafeStorage as error:
             raise CommandError(str(error)) from None

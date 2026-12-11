@@ -1,13 +1,16 @@
 from django.db import migrations, models
 from django.db.models.functions import Upper
+from psycopg import sql
 
 
 def check_identities(apps, schema_editor):
     User = apps.get_model("accounts", "User")
     connection = schema_editor.connection
-    table = schema_editor.quote_name(User._meta.db_table)
     # Keep the preflight and both index builds in one write-free window.
-    schema_editor.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
+    lock = sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE").format(
+        sql.Identifier(User._meta.db_table),
+    )
+    schema_editor.execute(lock.as_string(), params=None)
     users = User.objects.using(connection.alias).order_by()
     usernames = users
     emails = users.exclude(email="")

@@ -122,13 +122,15 @@ class StorageFilesystemTests(SimpleTestCase):
                 elif kind == "fifo":
                     os.mkfifo(path, 0o600)
                 else:
-                    path.touch(mode=0o644 if kind == "readable" else 0o600)
+                    path.touch(mode=0o600)
                     path.write_bytes(original.read_bytes())
                 def check_owner(info, **kwargs):
                     return info.st_ino != path.lstat().st_ino and is_private_file(info, **kwargs)
 
                 owner_check = patch("security.private_storage.is_private_file", side_effect=check_owner)
                 try:
+                    if kind == "readable":
+                        path.chmod(0o644)
                     with owner_check if kind == "foreign-owner" else nullcontext():
                         with self.assertRaises(UnsafeStorage):
                             read_verified("materials", name, digest)

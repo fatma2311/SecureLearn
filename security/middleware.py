@@ -1,9 +1,7 @@
-"""
-Two small middleware classes.
+"""Request body limits, session expiry, and caching controls.
 
-RequestSizeLimitMiddleware (Lecture 9: request size restrictions, DoS)
-    Rejects a request whose Content-Length is too large (11 MB for file uploads, 1 MB for
-    anything else) before Django reads the body, so a huge request cannot fill memory or disk.
+RequestSizeLimitMiddleware (Lecture 9) checks WSGI framing and route-specific
+body limits before Django parses a request.
 
 NoStoreForLoggedInUsersMiddleware (Lecture 8; found by OWASP ZAP, VULN-05)
     Pages for logged-in users contain personal data (grades, profile). "Cache-Control: no-store"
@@ -20,9 +18,21 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.urls import Resolver404, resolve
 from django.utils.cache import add_never_cache_headers
 
 from .events import log_event
+from .upload_handlers import CourseworkFileLimitHandler
+
+
+COURSEWORK_UPLOAD_VIEWS = {"courses:material_upload", "assignments:submit"}
+BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def request_too_large(request, *, file_limit=False):
+    log_event(request, "request_too_large", "coursework file limit" if file_limit else "request body limit")
+    text = "The file is larger than the 10 MB limit." if file_limit else "Request is too large."
+    return HttpResponse(text, status=413, content_type="text/plain")
 
 
 class RequestSizeLimitMiddleware:
@@ -30,15 +40,53 @@ class RequestSizeLimitMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        length_text = request.META.get("CONTENT_LENGTH") or "0"
-        # File uploads (multipart) may be up to 11 MB; any other body (forms, JSON) up to 1 MB.
-        is_upload = request.META.get("CONTENT_TYPE", "").startswith("multipart/form-data")
-        limit = settings.MAX_REQUEST_BYTES if is_upload else settings.DATA_UPLOAD_MAX_MEMORY_SIZE
-        if not length_text.isdigit() or int(length_text) > limit:
-            # Runs before authentication, so the event records the IP and path but no user.
-            log_event(request, "request_too_large", f"length={length_text[:20]}")
-            return HttpResponse("Request is too large.", status=413, content_type="text/plain")
-        return self.get_response(request)
+        length = request.META.get("CONTENT_LENGTH", "")
+        transfer_encoding = request.META.get("HTTP_TRANSFER_ENCODING")
+        if transfer_encoding is not None:
+            if length:
+                return HttpResponse("Invalid request framing.", status=400, content_type="text/plain")
+            # Django WSGI does not expose chunked request bodies to its parsers.
+            return HttpResponse("Content-Length is required.", status=411, content_type="text/plain")
+        if not length:
+            if request.method in BODY_METHODS and request.content_type:
+                return HttpResponse("Content-Length is required.", status=411, content_type="text/plain")
+            return self.get_response(request)
+        if not length.isascii() or not length.isdecimal():
+            return HttpResponse("Invalid Content-Length.", status=400, content_type="text/plain")
+        # Bound int conversion, even for extremely long values containing only digits.
+        if len(length) > 20:
+            return request_too_large(request)
+
+        is_multipart_post = request.method == "POST" and request.content_type == "multipart/form-data"
+        coursework_upload = is_multipart_post and self._is_coursework_upload(request)
+        limit = settings.MAX_REQUEST_BYTES if coursework_upload else settings.DATA_UPLOAD_MAX_MEMORY_SIZE
+        if int(length) > limit:
+            return request_too_large(request)
+        if is_multipart_post:
+            # Django's multipart parser expects the media type in lowercase. Keep the boundary intact.
+            _, separator, params = request.META["CONTENT_TYPE"].partition(";")
+            request.META["CONTENT_TYPE"] = request.content_type + separator + params
+            if coursework_upload:
+                request.upload_handlers.insert(0, CourseworkFileLimitHandler(request))
+
+        response = None
+        try:
+            response = self.get_response(request)
+        finally:
+            if request.content_type == "multipart/form-data" and (response is None or response.status_code >= 400):
+                # A parser failure can leave the active spool outside request.FILES.
+                for handler in request.upload_handlers:
+                    handler.upload_interrupted()
+        if response.status_code == 400 and getattr(request, "coursework_file_too_large", False):
+            return request_too_large(request, file_limit=True)
+        return response
+
+    def _is_coursework_upload(self, request):
+        try:
+            match = resolve(request.path_info, urlconf=getattr(request, "urlconf", None))
+        except Resolver404:
+            return False
+        return match.view_name in COURSEWORK_UPLOAD_VIEWS
 
 
 class AbsoluteSessionTimeoutMiddleware:

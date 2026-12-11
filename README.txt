@@ -148,6 +148,30 @@ Use Gunicorn.
     account's access both return HTTP 404. Denials are recorded internally. A student
     can find links to their retained submissions on My grades.
 
+3.2 Request body limits
+
+    Multipart material uploads and assignment submissions have an 11 MiB request limit
+    and a 10 MiB decoded file limit. Other routes and media types, including the bulk CSV
+    request, have a 1 MiB body limit. The CSV parser still limits the file to 100 KiB and
+    500 records. Django allows one multipart file and 200 fields and keeps non-file
+    form data within its 1 MiB budget. Large uploads use the verified private spool.
+
+    With production settings, limit violations return HTTP 413.
+    Send a valid decimal Content-Length for requests with a body. The WSGI application
+    returns HTTP 411 for unnormalized chunked requests and HTTP 400 for malformed or
+    conflicting framing. Bodyless requests can omit Content-Length.
+
+    In production, keep Gunicorn on a private listener behind a proxy or load balancer.
+    Configure the proxy to enforce actual body size during intake, with an 11 MiB
+    ceiling and a 1 MiB default outside the two coursework upload routes. Enable bounded
+    request buffering and provision private proxy spool capacity. Forward a validated
+    Content-Length with no Transfer-Encoding, or reject the request at the edge.
+    Set finite client header and body read timeouts plus an overall upload deadline;
+    an inactivity timeout alone does not bound a slow upload. Give the upstream response
+    timeout enough time for the 30 s Gunicorn worker budget, including the 15 s ClamAV
+    and up to 5 s PDF deadlines. Tune buffering, timeout and concurrency settings under
+    realistic upload load and coordinate shared middleware and proxy settings with Member 1.
+
 ---------------------------------------------------------------------------
 4. TESTS AND SECURITY TOOLS
 ---------------------------------------------------------------------------

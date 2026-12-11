@@ -174,9 +174,9 @@ SECURE_CSP = {
 # --------------------------------------------------------------------------
 # Request size limits (Lectures 4 and 9)
 # --------------------------------------------------------------------------
-MAX_REQUEST_BYTES = 11 * 1024 * 1024          # whole request: 11 MB (our middleware)
+MAX_REQUEST_BYTES = 11 * 1024 * 1024          # multipart material/submission request: 11 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024           # one uploaded file: 10 MB
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1 * 1024 * 1024 # form/JSON body without files: 1 MB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1 * 1024 * 1024 # other request bodies and multipart form data excluding files: 1 MiB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 200
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024 # bigger uploads are spooled to a private temp folder

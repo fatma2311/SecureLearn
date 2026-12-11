@@ -8,6 +8,7 @@ gets HTTP 403 and an "access_denied" event, even though they never see a link to
 from datetime import timedelta
 
 from django.contrib import messages
+from django.core.exceptions import RequestDataTooBig, TooManyFieldsSent, TooManyFilesSent
 from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
@@ -23,7 +24,9 @@ from .csv_import import CSVRejected, parse_enrollment_csv
 from .events import log_event
 from .forms import BulkEnrollForm, EventFilterForm, RoleForm, UserSearchForm
 from .helpers import paginate
+from .middleware import request_too_large
 from .models import SecurityEvent
+from .upload_handlers import CourseworkFileTooLarge
 from .validators import parse_positive_ascii_int
 
 ADMIN = User.ROLE_ADMIN
@@ -190,6 +193,8 @@ def security_events(request):
 
 # ------------------------------------------------------------------ error pages (Lecture 3)
 def error_400(request, exception=None):
+    if isinstance(exception, (RequestDataTooBig, TooManyFieldsSent, TooManyFilesSent)):
+        return request_too_large(request, file_limit=isinstance(exception, CourseworkFileTooLarge))
     return render(request, "errors/error.html", {"code": 400, "message": "The request could not be understood."},
                   status=400)
 

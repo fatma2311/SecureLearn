@@ -59,7 +59,9 @@ class ResourceTests(SecureLearnTestCase):
         with self.settings(MAX_REQUEST_BYTES=20 * 1024 * 1024):   # let it past the middleware to test the file cap
             response = self.client.post(reverse("courses:material_upload", args=[self.css404.id]),
                                         {"title": "Big", "file": big})
-        self.assertIn("10 MB", str(response.context["form"].errors["file"]))
+        self.assertEqual(response.status_code, 413)
+        self.assertIn(b"10 MB", response.content)
+        self.assertFalse(list((TEST_STORAGE / "tmp").glob("*.part")))
 
         self.login_as(self.mona)                                  # JSON body over 1 MB to the API
         response = self.client.patch("/api/profile/", content_type="application/json",

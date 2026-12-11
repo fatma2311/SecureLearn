@@ -2,6 +2,7 @@ import os
 
 from django.core.checks import Error, Tags, register
 
+from security.malware import ScannerUnavailable, check_scanner
 from security.private_storage import (
     STORAGE_FOLDERS, UnsafeStorage, is_private_file, open_configured_root, storage_directory,
 )
@@ -30,4 +31,13 @@ def private_storage_check(app_configs, **kwargs):
                       id="security.E001")]
     except OSError as error:
         return [Error(str(error), id="security.E001")]
+    return []
+
+
+@register(Tags.security)
+def malware_scanner_check(app_configs, **kwargs):
+    try:
+        check_scanner()
+    except (OSError, ScannerUnavailable) as error:
+        return [Error(str(error), id="security.E002")]
     return []

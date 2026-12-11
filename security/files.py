@@ -17,7 +17,6 @@ import os
 import re
 import secrets
 import struct
-import subprocess
 import uuid
 import zlib
 from contextlib import ExitStack, contextmanager
@@ -27,6 +26,7 @@ from django.conf import settings
 from django.db import transaction
 from PIL import Image
 
+from security.malware import ScannerUnavailable, scan_for_detection
 from security.pdf_validation import PdfResult, inspect_pdf
 from security.private_storage import (
     FINAL_STORAGE_FOLDERS, STORED_NAME_PATTERN, UnsafeStorage, fd_path, is_private_file, open_private_file,
@@ -56,8 +56,6 @@ IMAGE_END_MARKERS = {
     "PNG": bytes.fromhex("0000000049454e44ae426082"),
     "JPEG": bytes.fromhex("ffd9"),
 }
-# The EICAR test string: a harmless file that every antivirus treats as a virus, used for testing.
-EICAR_SIGNATURE = b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"
 CHUNK_SIZE = 64 * 1024
 
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS   # Pillow raises an error for "decompression bomb" images
@@ -237,34 +235,13 @@ def check_png_image_data(temp_path):
 
 
 def scan_for_malware(temp_path, *, pass_fds=()):
-    """
-    Step 7 (Lecture 9).
-      - If ClamAV is configured (CLAMSCAN_PATH), the file is scanned by ClamAV.
-      - Otherwise a simple built-in signature check looks for the EICAR test string,
-        so the protection can still be demonstrated on a machine without ClamAV.
-    Lecture 8 (OS command injection): the command is a LIST of arguments, shell=False,
-    and the only variable part is OUR random temp path - never the user's filename.
-    """
-    if not settings.CLAMSCAN_PATH:
-        with open(temp_path, "rb") as scanned_file:
-            if EICAR_SIGNATURE in scanned_file.read():
-                raise FileRejected("The file was identified as malware and was rejected.", malware=True)
-        return
-
-    command = [settings.CLAMSCAN_PATH, "--no-summary", "--infected"]
-    if settings.CLAMSCAN_DATABASE:
-        command.append("--database=" + settings.CLAMSCAN_DATABASE)
-    command.append(temp_path)
     try:
-        result = subprocess.run(command, shell=False, capture_output=True, pass_fds=pass_fds,
-                                timeout=settings.CLAMSCAN_TIMEOUT_SECONDS)   # L9: execution timeout
-    except (subprocess.TimeoutExpired, OSError):
-        raise FileRejected("The file could not be scanned. Please try again later.")
-    if result.returncode == 1:                     # ClamAV: 1 = virus found
+        detected = scan_for_detection(temp_path, pass_fds=pass_fds)
+    except (OSError, ScannerUnavailable) as error:
+        logger.warning("Private upload scanner unavailable: %s", error)
+        raise FileRejected("The file could not be scanned. Please try again later.") from None
+    if detected:
         raise FileRejected("The file was identified as malware and was rejected.", malware=True)
-    if result.returncode != 0:                     # 2 = scanner error (e.g. no signature database)
-        # fail closed: if the scanner breaks, we do not accept unscanned files
-        raise FileRejected("The file could not be scanned. Please try again later.")
 
 
 def _cleanup_file(directory, name, expected, *, links=1):

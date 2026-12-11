@@ -72,9 +72,23 @@ least-privilege features of Lecture 7.
     Fill in .env. Generate the secret values with:
       python3 -c "import secrets; print(secrets.token_urlsafe(50))"                           # DJANGO_SECRET_KEY
       python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # FIELD_ENCRYPTION_KEYS=1:<key>
-    For an offline demo without `freshclam`, set:
+    Production malware scanning (the default)
+      MALWARE_SCAN_MODE=production
+      CLAMSCAN_PATH=/usr/bin/clamscan
+      CLAMSCAN_DATABASE=/var/lib/clamav
+    Use a supported ClamAV release and a database directory with official main and daily
+    CVD or CLD files. Keep FreshClam updates running under their own account and grant the
+    Django account read access. The app requires daily archives to be at most seven days
+    old, and ClamAV loads only official signatures. The pre-start Django check runs a benign
+    health probe. Uploads fail closed if a scanner or its database becomes unavailable.
+
+    Classroom and CI demonstrations only
+      MALWARE_SCAN_MODE=demo
+      CLAMSCAN_PATH=/usr/bin/clamscan
       CLAMSCAN_DATABASE=/home/securelearn/SecureLearn/security/clamav/eicar_test.ndb
-    and DEMO_TOOLS_ENABLED=True.
+    Alternatively, leave both ClamAV settings empty in demo mode to use the built-in
+    EICAR signature check. These demonstrations detect only the benign test fixture.
+    Update existing local demo environments explicitly when moving to this branch.
 
     Before starting Django, provision PRIVATE_STORAGE_ROOT and its tmp subdirectory as
     the account that runs Django (mode 0700). For the default path, from this repository:
@@ -113,7 +127,11 @@ least-privilege features of Lecture 7.
     gunicorn -c gunicorn.conf.py config.wsgi
     Open  https://localhost:8443/   (accept the self-signed certificate warning once)
 
-gunicorn.conf.py sets HTTPS, 3 workers, a 30 s request timeout, header limits and umask 077.
+gunicorn.conf.py sets HTTPS, 3 workers, a 30 s worker timeout, header limits and umask 077.
+ClamAV has a 15 s subprocess deadline, including database loading. PDF validation may
+take up to 5 s, leaving the nominal remainder for request and database work. Measure
+cold scans on the deployment host and coordinate changes to worker budgets, scanner
+settings, and the CI demo mode with Member 1.
 Django's development server (`python manage.py runserver`) does NOT support HTTPS; with it you
 must set USE_HTTPS_REDIRECT=False and log in will not work because cookies are Secure-only.
 Use Gunicorn.

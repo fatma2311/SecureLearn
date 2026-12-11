@@ -19,6 +19,7 @@ jobs:
       DJANGO_SECRET_KEY: ci-only-not-a-real-secret-key-0123456789abcdefghijklmnop
       DB_PASSWORD: ci-only-password
       FIELD_ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      MALWARE_SCAN_MODE: demo
       CLAMSCAN_PATH: /usr/bin/clamscan
       CLAMSCAN_DATABASE: security/clamav/eicar_test.ndb
       USE_HTTPS_REDIRECT: "False"

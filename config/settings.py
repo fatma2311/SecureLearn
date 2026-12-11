@@ -194,10 +194,11 @@ FILE_UPLOAD_HANDLERS = [
 FILE_UPLOAD_PERMISSIONS = 0o600
 FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o700
 
-# Malware scanning (Lecture 9). Empty CLAMSCAN_PATH = ClamAV not installed (built-in EICAR check still runs).
+# Malware scanning (Lecture 9). The EICAR-only paths require explicit demo mode.
+MALWARE_SCAN_MODE = os.environ.get("MALWARE_SCAN_MODE", "production")
 CLAMSCAN_PATH = os.environ.get("CLAMSCAN_PATH", "")
 CLAMSCAN_DATABASE = os.environ.get("CLAMSCAN_DATABASE", "")
-CLAMSCAN_TIMEOUT_SECONDS = 60
+CLAMSCAN_TIMEOUT_SECONDS = 15  # Gunicorn: 30 s; PDF worker: up to 5 s
 
 # --------------------------------------------------------------------------
 # Field encryption keys (Lecture 6). Format: "version:base64key,version:base64key"

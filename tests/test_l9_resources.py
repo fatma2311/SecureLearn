@@ -38,7 +38,7 @@ class ResourceTests(SecureLearnTestCase):
         self.assertEqual(event.severity, "critical")
         self.assertEqual([n for n in os.listdir(TEST_STORAGE / "tmp") if n.endswith(".part")], [])
 
-        with self.settings(CLAMSCAN_PATH=""):          # built-in signature check when ClamAV is absent
+        with self.settings(MALWARE_SCAN_MODE="demo", CLAMSCAN_PATH="", CLAMSCAN_DATABASE=""):          # built-in signature check when ClamAV is absent
             response = self.client.post(reverse("assignments:submit", args=[self.assignment.id]),
                                         {"file": SimpleUploadedFile("hw.pdf", eicar_pdf())})
         self.assertEqual(self.events("malware_detected").count(), 2)

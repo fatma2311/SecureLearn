@@ -3,6 +3,7 @@ import json
 import os
 from unittest import mock
 
+from django.conf import settings
 from django.db import connection
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -10,7 +11,7 @@ from django.urls import reverse
 from accounts.models import User
 from courses.models import Course
 from courses.views import search_courses
-from security import files
+from security import files, malware
 
 from .base import PASSWORD, SecureLearnTestCase, pdf_upload
 
@@ -125,15 +126,17 @@ class WebSecurityTests(SecureLearnTestCase):
             files.store_upload(pdf_upload("a.pdf; touch /tmp/securelearn_pwned"), "materials")
 
         captured = {}
-        real_run = files.subprocess.run
+        real_run = malware.subprocess.run
 
         def spy(command, **kwargs):
-            captured["command"], captured["kwargs"] = command, kwargs
+            if command[0] == settings.CLAMSCAN_PATH:
+                captured["command"], captured["kwargs"] = command, kwargs
             return real_run(command, **kwargs)
 
-        with mock.patch.object(files.subprocess, "run", side_effect=spy):
+        with mock.patch.object(malware.subprocess, "run", side_effect=spy):
             stored = files.store_upload(pdf_upload("report (final).pdf"), "materials")
-        if captured:                                                              # ClamAV configured
+        if settings.CLAMSCAN_PATH:
+            self.assertTrue(captured)
             self.assertIsInstance(captured["command"], list)
             self.assertFalse(captured["kwargs"].get("shell", False))
             self.assertIn("timeout", captured["kwargs"])

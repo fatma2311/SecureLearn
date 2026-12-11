@@ -1,0 +1,29 @@
+# Methodology and isolated environment
+
+## Execution scope
+
+The run used the committed application and regression tests at `aee200a3`. Verification combined validator and parser tests, Django request tests using fictional accounts, database assertions, bounded PostgreSQL contention, and controlled fault injection. Existing tests supplied inputs and assertions. Test results establish observed behavior for those fixtures and the tested configuration. They do not certify unrestricted inputs, arbitrary writer behavior, production capacity, or hosted deployment security.
+
+| Component | Verified configuration |
+|---|---|
+| Runtime | Linux on Ubuntu 24.04.5 LTS, Python 3.12.3, Django 6.1.4 |
+| Database | PostgreSQL 16.16, existing `test_securelearn_member3`; dedicated restricted role verified by a catalog query |
+| Isolation | The connection database and explicit Django test target were set to the same isolated name. A preflight asserted the live database name, role privileges, and no pending migrations. The test runner reused the target with `keepdb`, and routed the maintenance-cursor existence check through that same database. |
+| Files and logs | Disposable private root and spool with mode `0700`; temporary fixture files and logs used disposable directories. A process-local signing key and versioned encryption key were generated and excluded from evidence. |
+| Scanner | Local ClamAV 1.5.4 with the repository’s benign EICAR-only demo signatures. The suite also exercises the built-in demo path and uses fixtures or mocks for production policy and scanner failures. |
+| Test selection | Django discovery found 182 methods. The local launcher excluded precisely the three methods in `CExerciseTests`, asserted that 179 remained, and executed the application suite with verbosity 2, no parallel workers, and `keepdb`. |
+| Concurrency and failures | Independent PostgreSQL connections with bounded waits, plus controlled scanner, parser, storage, and database failure scenarios. Migrations reverse and reapply on the isolated target in the migration regression class. |
+
+The disposable wrapper’s initial launch used an invalid key-version prefix and a `077` umask that masked a deliberately permissive test fixture. That attempt failed during setup and fixture verification. The complete run used a numeric key version and a `022` process umask with explicitly protected disposable directories. The application code and test assertions were unchanged. [Execution notes and evidence](evidence/README.md)
+
+## Results and interpretation
+
+| Check | Observed result |
+|---|---|
+| Django application suite | 179 passes in 84.654 seconds; no skips, failures, or errors. [Sanitized transcript](evidence/django-application-tests.txt) |
+| Django system checks | No issues reported in the isolated configuration. This checks local demo scanner settings. [Check transcript](evidence/checks.txt) |
+| Migration checks | No model changes detected by `makemigrations --check --dry-run`. No unapplied migrations on the verified target before or after the suite. [Check transcript](evidence/checks.txt) |
+| Dependency consistency | `pip check` reported no broken requirements. All 17 applicable lock pins matched installed versions. No package was installed. This is an offline consistency check. [Check transcript](evidence/checks.txt) |
+| Whitespace | Tracked and staged Git checks and explicit checks of the new report and evidence files are recorded in the package. [Check transcript](evidence/checks.txt) |
+
+The initial baseline and current method counts were independently enumerated from the repository. The historical observations in the report are attributed to commit messages or differencing of committed source. Historical vulnerable revisions were neither booted nor exercised. The current run does not supply a historical runtime transcript, a new online advisory scan, hosted CI evidence, or evidence from a production environment. [Historical evidence distinctions](before-after-and-commits.md)

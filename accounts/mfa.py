@@ -21,6 +21,8 @@ import pyotp
 import qrcode
 from django.conf import settings
 
+from .models import User
+
 STEP_SECONDS = 30
 
 
@@ -60,10 +62,28 @@ def check_code(secret, code, last_counter):
 
 
 def verify_user_code(user, code):
-    """Check a code for a user with MFA enabled and remember the used window."""
+    """
+    Check a code for a user with MFA enabled and remember the used window.
+
+    M4-MFA-01 (F73): checking the counter and saving it used to be two separate steps, so two
+    concurrent requests that both read the old counter could both accept the same code.
+    Now the counter is moved forward with ONE conditional UPDATE (compare-and-set). PostgreSQL
+    locks the row, and the second request re-checks the WHERE clause after the first one
+    commits, so for one code (counter) only one request can win. The same statement also
+    refuses the code if, meanwhile, the account was deactivated, MFA was reset or the secret
+    was replaced.
+    """
     counter = check_code(user.get_mfa_secret(), code, user.mfa_last_counter)
     if counter is None:
         return False
+    won = User.objects.filter(
+        pk=user.pk,
+        is_active=True,
+        mfa_enabled=True,
+        mfa_secret_encrypted=user.mfa_secret_encrypted,   # same secret the code was checked with
+        mfa_last_counter__lt=counter,                     # nobody has used this window yet
+    ).update(mfa_last_counter=counter)
+    if won != 1:
+        return False
     user.mfa_last_counter = counter
-    user.save(update_fields=["mfa_last_counter"])
     return True

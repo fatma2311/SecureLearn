@@ -17,6 +17,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from security.events import log_event
@@ -32,6 +33,7 @@ LOCKED_MESSAGE = "Too many failed attempts. Please wait 15 minutes and try again
 # ---------------------------------------------------------------- helpers
 def start_pending_login(request, user):
     """Password was correct; remember it for up to 5 minutes while we ask for the MFA code."""
+    clear_pending_login(request)        # M4-MFA-02: drop any half-finished state of an earlier login
     request.session["mfa_pending_user"] = user.pk
     request.session["mfa_pending_since"] = time.time()
     request.session["mfa_pending_version"] = user.security_version
@@ -53,7 +55,8 @@ def get_pending_user(request):
 
 
 def clear_pending_login(request):
-    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_pending_version", "mfa_setup_secret"):
+    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_pending_version",
+                "mfa_setup_secret", "mfa_setup_user", "mfa_setup_since"):
         request.session.pop(key, None)
 
 
@@ -83,6 +86,7 @@ def register(request):
     return render(request, "accounts/register.html", {"form": form})
 
 
+@never_cache            # M4-MFA-07: Cache-Control: no-store on authentication pages
 def login_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
@@ -115,6 +119,7 @@ def login_view(request):
     return render(request, "accounts/login.html", {"form": form})
 
 
+@never_cache
 def mfa_verify(request):
     user = get_pending_user(request)
     if user is None:
@@ -135,6 +140,7 @@ def mfa_verify(request):
     return render(request, "accounts/mfa_verify.html", {"form": form})
 
 
+@never_cache            # this page shows the shared secret and its QR code
 def mfa_setup(request):
     """Used by a pending staff login (MFA required) or by a logged-in student who wants MFA."""
     pending_user = None if request.user.is_authenticated else get_pending_user(request)
@@ -144,10 +150,14 @@ def mfa_setup(request):
     if user.mfa_enabled:
         return redirect("accounts:dashboard")
 
+    # M4-MFA-02: the setup secret belongs to ONE account and expires; never reuse another one's.
     secret = request.session.get("mfa_setup_secret")
-    if not secret:
+    if (not secret or request.session.get("mfa_setup_user") != user.pk
+            or time.time() - request.session.get("mfa_setup_since", 0) > settings.MFA_PENDING_SECONDS):
         secret = mfa.new_secret()
         request.session["mfa_setup_secret"] = secret
+        request.session["mfa_setup_user"] = user.pk
+        request.session["mfa_setup_since"] = time.time()
 
     form = MFACodeForm(request.POST or None)
     if request.method == "POST":
@@ -161,7 +171,8 @@ def mfa_setup(request):
             user.mfa_enabled = True
             user.mfa_last_counter = counter
             user.save(update_fields=["mfa_secret_encrypted", "mfa_enabled", "mfa_last_counter"])
-            request.session.pop("mfa_setup_secret", None)
+            for key in ("mfa_setup_secret", "mfa_setup_user", "mfa_setup_since"):
+                request.session.pop(key, None)
             log_event(request, "mfa_enabled", user=user)
             if pending_user is not None:
                 return complete_login(request, user)
@@ -175,6 +186,7 @@ def mfa_setup(request):
                   {"form": form, "secret": secret, "qr_code": mfa.qr_code_data_uri(uri)})
 
 
+@never_cache
 @login_required
 def mfa_disable(request):
     """Students may turn MFA off, but only after typing their password again (re-authentication)."""

@@ -3,8 +3,10 @@ Assignment views: instructors create and grade, students submit files.
 Same pattern as courses/views.py: role check, then object-level check, then the action.
 """
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -234,13 +236,17 @@ def submit(request, assignment_id):
     return redirect("assignments:detail", assignment_id=assignment.id)
 
 
-@role_required(STUDENT, INSTRUCTOR, ADMIN)
+@login_required
 def submission_download(request, submission_id):
-    submission = get_object_or_404(Submission.objects.select_related("assignment__course"), pk=submission_id)
-    # A student may only download their OWN submission; the owner instructor/admin may download any.
-    allowed = submission.student_id == request.user.id or submission.assignment.course.can_manage(request.user)
-    if not allowed:
-        deny(request, f"download of submission {submission_id} by another user")
+    user = request.user
+    submission = Submission.objects.select_related("assignment__course").filter(pk=submission_id).first()
+    if submission is None:
+        raise Http404
+
+    owns_submission = user.is_student and submission.student_id == user.pk
+    if not user.is_active or not (owns_submission or submission.assignment.course.can_manage(user)):
+        log_event(request, "access_denied", f"download of submission {submission_id} without access")
+        raise Http404
     try:
         data = read_verified("submissions", submission.stored_name, submission.sha256)
     except IntegrityFailure:

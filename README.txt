@@ -118,6 +118,18 @@ Django's development server (`python manage.py runserver`) does NOT support HTTP
 must set USE_HTTPS_REDIRECT=False and log in will not work because cookies are Secure-only.
 Use Gunicorn.
 
+3.1 Private file downloads
+
+    Active account         Course materials                       Assignment submissions
+    Student                Published course with current          Own submissions, including after
+                           enrollment                             unenrollment or unpublishing
+    Instructor             Courses they manage                     Courses they manage
+    Administrator          All courses                             All courses
+
+    Downloads require authentication. Missing file records and records outside the
+    account's access both return HTTP 404. Denials are recorded internally. A student
+    can find links to their retained submissions on My grades.
+
 ---------------------------------------------------------------------------
 4. TESTS AND SECURITY TOOLS
 ---------------------------------------------------------------------------

@@ -9,9 +9,10 @@ Every view starts with an access check:
 from contextlib import nullcontext
 
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -127,12 +128,23 @@ def unenroll(request, course_id):
     return redirect("courses:student_dashboard")
 
 
-@role_required(STUDENT, INSTRUCTOR, ADMIN)
+@login_required
 def material_download(request, material_id):
-    material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
-    # Authorization BEFORE touching the file system (Lecture 7)
-    if not material.course.can_view_content(request.user):
-        deny(request, f"download of material {material_id} without access")
+    user = request.user
+    materials = Material.objects.select_related("course")
+    if user.is_student:
+        # Check publication and enrollment in the same database statement.
+        enrollment = Enrollment.objects.filter(course_id=OuterRef("course_id"), student_id=user.pk)
+        materials = materials.annotate(student_enrolled=Exists(enrollment))
+    material = materials.filter(pk=material_id).first()
+    if material is None:
+        raise Http404
+
+    course = material.course
+    allowed = course.can_manage(user) or (user.is_student and course.is_published and material.student_enrolled)
+    if not user.is_active or not allowed:
+        log_event(request, "access_denied", f"download of material {material_id} without access")
+        raise Http404
     try:
         data = read_verified("materials", material.stored_name, material.sha256)
     except IntegrityFailure:

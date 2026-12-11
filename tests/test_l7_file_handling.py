@@ -70,9 +70,9 @@ class FileHandlingTests(SecureLearnTestCase):
         """TC-24: only enrolled students, the owner instructor or an admin may download."""
         url = reverse("courses:material_download", args=[self.material.id])
         self.login_as(self.karim)                                  # not enrolled in CSS404
-        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.login_as(self.omar)                                   # instructor of another course
-        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.login_as(self.mona)                                   # enrolled
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)

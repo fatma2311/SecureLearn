@@ -5,7 +5,9 @@ Passwords are NOT stored here by us: AbstractUser has a "password" field that ho
 PBKDF2 hash produced by user.set_password(). The plaintext password is never saved.
 """
 from django.contrib.auth.models import AbstractUser, UserManager
+from django.conf import settings
 from django.db import models
+from django.utils.crypto import salted_hmac
 
 from security.crypto import decrypt_text, encrypt_text
 
@@ -34,7 +36,29 @@ class User(AbstractUser):
     mfa_secret_encrypted = models.TextField(blank=True)
     mfa_last_counter = models.BigIntegerField(default=0)   # last 30-second window used: blocks code reuse
 
+    # Raised by every security-sensitive admin change (role, MFA reset, activation status).
+    # It is part of the session hash below, so raising it ends every existing session of the user.
+    security_version = models.PositiveIntegerField(default=0)
+
     objects = SecureLearnUserManager()
+
+    # ---- session revocation (M4-RBAC-02, M4-RBAC-03, M4-SESSION-06) ----
+    # Django saves get_session_auth_hash() in the session at login() and recomputes it on every
+    # request; if the two differ the session is flushed and the user is logged out.
+    # Django's default hashes only the password. We also mix in security_version, so a role change,
+    # an MFA reset or a deactivation ends the old sessions, and the next login applies the
+    # current rules (for example: mandatory MFA after a student is promoted to instructor).
+    def _session_hash(self, secret=None):
+        return salted_hmac("accounts.User.get_session_auth_hash",
+                           f"{self.password}:{self.security_version}",
+                           secret=secret, algorithm="sha256").hexdigest()
+
+    def get_session_auth_hash(self):
+        return self._session_hash()
+
+    def get_session_auth_fallback_hash(self):
+        for fallback_secret in settings.SECRET_KEY_FALLBACKS:
+            yield self._session_hash(secret=fallback_secret)
 
     # ---- role helpers -------------------------------------------------
     @property

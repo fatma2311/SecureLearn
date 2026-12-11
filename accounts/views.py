@@ -34,6 +34,7 @@ def start_pending_login(request, user):
     """Password was correct; remember it for up to 5 minutes while we ask for the MFA code."""
     request.session["mfa_pending_user"] = user.pk
     request.session["mfa_pending_since"] = time.time()
+    request.session["mfa_pending_version"] = user.security_version
 
 
 def get_pending_user(request):
@@ -43,11 +44,16 @@ def get_pending_user(request):
     if not user_id or time.time() - since > settings.MFA_PENDING_SECONDS:
         clear_pending_login(request)
         return None
-    return User.objects.filter(pk=user_id, is_active=True).first()
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if user is None or user.security_version != request.session.get("mfa_pending_version"):
+        # The account changed (role, MFA reset, status) after the password step: start again.
+        clear_pending_login(request)
+        return None
+    return user
 
 
 def clear_pending_login(request):
-    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_setup_secret"):
+    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_pending_version", "mfa_setup_secret"):
         request.session.pop(key, None)
 
 

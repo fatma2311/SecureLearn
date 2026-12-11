@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -68,39 +68,52 @@ def user_list(request):
 @require_POST
 @role_required(ADMIN)
 def user_action(request, user_id, action):
-    """approve / deactivate / activate / role / reset_mfa. Admins cannot lock themselves out."""
-    target = get_object_or_404(User, pk=user_id)
-    if target == request.user:
-        messages.error(request, "You cannot change your own account here.")
-        return redirect("security:users")
+    """
+    approve / deactivate / activate / role / reset_mfa. Admins cannot lock themselves out.
 
-    if action in ("approve", "activate"):
-        target.is_active = True
-        target.save(update_fields=["is_active"])
-        log_event(request, "account_approved" if action == "approve" else "account_status_changed",
-                  f"{target.username} activated")
-    elif action == "deactivate":
-        target.is_active = False
-        target.save(update_fields=["is_active"])
-        log_event(request, "account_status_changed", f"{target.username} deactivated")
-    elif action == "role":
+    Every one of these actions changes what the account is allowed to do, so it also raises
+    security_version, which ends all existing sessions of the target (see User.get_session_auth_hash).
+    The change and the version bump are saved together in one transaction, with the row locked.
+    """
+    if action not in ("approve", "activate", "deactivate", "role", "reset_mfa"):
+        messages.error(request, "Unknown action.")
+        return redirect("security:users")
+    if action == "role":
         form = RoleForm(request.POST)
         if not form.is_valid():
             messages.error(request, "Invalid role.")
             return redirect("security:users")
-        old_role = target.role
-        target.role = form.cleaned_data["role"]
-        target.save(update_fields=["role"])
-        log_event(request, "role_changed", f"{target.username}: {old_role} -> {target.role}")
-    elif action == "reset_mfa":
-        target.mfa_enabled = False
-        target.mfa_secret_encrypted = ""
-        target.mfa_last_counter = 0
-        target.save(update_fields=["mfa_enabled", "mfa_secret_encrypted", "mfa_last_counter"])
-        log_event(request, "mfa_reset", f"MFA reset for {target.username}")
-    else:
-        messages.error(request, "Unknown action.")
-        return redirect("security:users")
+
+    with transaction.atomic():
+        target = get_object_or_404(User.objects.select_for_update(), pk=user_id)
+        if target == request.user:
+            messages.error(request, "You cannot change your own account here.")
+            return redirect("security:users")
+
+        if action in ("approve", "activate"):
+            target.is_active = True
+            fields = ["is_active"]
+            event, detail = ("account_approved" if action == "approve" else "account_status_changed",
+                             f"{target.username} activated")
+        elif action == "deactivate":
+            target.is_active = False
+            fields = ["is_active"]
+            event, detail = "account_status_changed", f"{target.username} deactivated"
+        elif action == "role":
+            old_role = target.role
+            target.role = form.cleaned_data["role"]
+            fields = ["role"]
+            event, detail = "role_changed", f"{target.username}: {old_role} -> {target.role}"
+        else:  # reset_mfa
+            target.mfa_enabled = False
+            target.mfa_secret_encrypted = ""
+            target.mfa_last_counter = 0
+            fields = ["mfa_enabled", "mfa_secret_encrypted", "mfa_last_counter"]
+            event, detail = "mfa_reset", f"MFA reset for {target.username}"
+
+        target.security_version = F("security_version") + 1     # ends the target's existing sessions
+        target.save(update_fields=fields + ["security_version"])
+        log_event(request, event, detail + "; existing sessions revoked")
     messages.success(request, f"Account {target.username} updated.")
     return redirect("security:users")
 

@@ -43,35 +43,65 @@ least-privilege features of Lecture 7.
 2.1 System packages
     sudo apt update
     sudo apt install -y python3 python3-venv python3-pip postgresql clamav build-essential valgrind openssl
-    sudo freshclam            # downloads the official ClamAV virus signatures (needs internet)
+    Have the scanner operator provision and maintain official signatures with FreshClam
+    for production. The demo mode below uses the repository's benign test signature
+    and does not require an official database download.
 
 2.2 Dedicated service account (Lecture 7: least privilege - the app never runs as root)
     sudo adduser --system --group --home /home/securelearn securelearn
-    sudo cp -r 01_Source_Code/SecureLearn /home/securelearn/
+    For the packaged submission, copy a clean 01_Source_Code/SecureLearn tree. For a Git
+    checkout, use a clean copy at the same destination. Exclude existing .env files,
+    virtual environments, TLS keys, logs, and private storage from the source copy.
+    sudo cp -r 01_Source_Code/SecureLearn /home/securelearn/  # adjust the source path for Git
     sudo chown -R securelearn:securelearn /home/securelearn/SecureLearn
-    sudo -u securelearn -s       # open a shell as that user; continue there
+    sudo -H -u securelearn -s    # open a shell as that user; continue there
     cd /home/securelearn/SecureLearn
 
 2.3 Python environment (dependencies are verified by SHA-256 hash - Lecture 9)
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install --require-hashes -r requirements.txt
+    Use Python 3.12 for this setup and PostgreSQL 16 for the database. The retained
+    application run used Python 3.12.3 and PostgreSQL 16.16. As the service account:
+      python3.12 -m venv .venv
+      source .venv/bin/activate
+      python -m pip install --only-binary=:all: --require-hashes -r requirements.txt
+      python -m pip check
+    requirements.in lists direct dependencies. The committed requirements.txt locks
+    the resolved dependencies with SHA-256 hashes. The command requires compatible
+    wheels. Report an unavailable wheel before changing the lock or install policy.
 
-2.4 PostgreSQL database with a least-privilege role (run as your normal sudo user)
-    sudo -u postgres psql
-      CREATE ROLE securelearn_app LOGIN PASSWORD 'choose-a-strong-password' NOSUPERUSER NOCREATEROLE CREATEDB;
+2.4 PostgreSQL database with a least-privilege role
+    Use a separate administrator shell for this section. Start PostgreSQL 16 and
+    confirm it is accepting connections:
+      sudo service postgresql start
+      pg_isready -h localhost -p 5432
+    For a new database, have the database administrator run:
+      sudo -u postgres psql
+      CREATE ROLE securelearn_app LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
+      \password securelearn_app
       CREATE DATABASE securelearn OWNER securelearn_app;
       REVOKE ALL ON DATABASE securelearn FROM PUBLIC;
       \q
-    (CREATEDB is only needed so `manage.py test` can create its temporary test database.
-     Alternatively restore the schema and data from 02_Database/ - see section 5.)
+    Enter the password only at the interactive prompt and in the protected application
+    configuration. For an existing database, confirm its role and ownership before
+    making changes. The role above owns the application database so it can apply
+    migrations. Tests use a separate, pre-created database and role (section 4).
 
 2.5 Configuration (.env)
-    cp .env.example .env
+    Return to the service-account shell at the repository root. Set the absolute
+    PRIVATE_STORAGE_ROOT in .env if using a location other than the example path.
+    test -e .env || install -m 600 .env.example .env
     chmod 600 .env
-    Fill in .env. Generate the secret values with:
+    Set DB_NAME, DB_USER, DB_PASSWORD, DB_HOST and DB_PORT for the application database.
+    Set DJANGO_ALLOWED_HOSTS for the intended hostnames. Keep DJANGO_DEBUG=False and
+    USE_HTTPS_REDIRECT=True for the HTTPS startup described here. Keep .env out of Git,
+    shell history, issue reports and screenshots. Generate the secret values in a
+    private terminal and save them in the protected configuration:
       python3 -c "import secrets; print(secrets.token_urlsafe(50))"                           # DJANGO_SECRET_KEY
       python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # FIELD_ENCRYPTION_KEYS=1:<key>
+    Use a numeric version prefix for FIELD_ENCRYPTION_KEYS. Preserve historical keys
+    needed for existing ciphertext and backups. Leave DEMO_TOOLS_ENABLED=False unless
+    an isolated demo requires it. The process environment takes precedence over .env
+    for Django. Set SECURELEARN_LOG_DIR in the service environment (section 3.4).
+
     Production malware scanning (the default)
       MALWARE_SCAN_MODE=production
       CLAMSCAN_PATH=/usr/bin/clamscan
@@ -106,17 +136,40 @@ least-privilege features of Lecture 7.
     before Django checks and tests. Coordinate changes to this workflow with Member 1.
 
 2.6 Database tables, static files, demo data
-    python manage.py migrate
-    python manage.py collectstatic --noinput
-    python manage.py seed_demo
+    As the service account, verify the target name and role before applying migrations.
+    For the example database configuration:
+      psql -h localhost -p 5432 -U securelearn_app -d securelearn -c 'SELECT current_database(), current_user;'
+      python manage.py check
+      python manage.py migrate --plan
+    Use Django migrations to build tables and record migration history. For an upgrade,
+    take a recoverable backup first. accounts.0002_identity_uniqueness takes an
+    account-write lock while checking and indexing UPPER(username) and UPPER(email)
+    for nonempty emails. Confirm PostgreSQL collation and migration order with Member 4.
+    Plan a write window for the scan and index creation, allowing for the five-second
+    statement timeout. Resolve case-insensitive duplicates through approved account
+    remediation before retrying. The migration reports aggregate counts rather than
+    identity values, flags padded or whitespace-only identities for review, and aborts
+    on duplicates. Exactly empty emails remain outside the unique email index.
+      python manage.py migrate
+      python manage.py collectstatic --noinput
+    For classroom demonstrations, use a fresh, separate disposable database and empty
+    private storage. Confirm demo scanning in that configuration before running:
+      python manage.py seed_demo
+    The command creates fictional rows and validates the demo files through the upload
+    pipeline. It skips initialization if the demo administrator exists. Keep its console
+    output private. After an interrupted seed, check file reconciliation before retrying
+    (section 3.5). See docs/member3/database/sample-data.md.
 
-2.7 HTTPS certificate for localhost (self-signed; the browser warns once)
+2.7 HTTPS certificate for localhost (self-signed; local development only)
     mkdir -p certs
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=localhost" \
         -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
         -keyout certs/localhost.key -out certs/localhost.crt
     chmod 600 certs/localhost.key
-    (Optional: `mkcert localhost 127.0.0.1` creates a certificate your browser trusts.)
+    Optional: use mkcert with a locally trusted development CA. Set its output paths to
+    certs/localhost.key and certs/localhost.crt for the bundled Gunicorn configuration.
+    Protect the key, keep it out of Git, and use a trusted deployment certificate outside
+    localhost.
 
 ---------------------------------------------------------------------------
 3. RUNNING
@@ -125,7 +178,9 @@ least-privilege features of Lecture 7.
       python manage.py check
 
     gunicorn -c gunicorn.conf.py config.wsgi
-    Open  https://localhost:8443/   (accept the self-signed certificate warning once)
+    Open https://localhost:8443/ after verifying the local certificate. Gunicorn binds
+    to 127.0.0.1:8443 by default. Start from the repository root with .venv active for
+    the configured relative certificate and key paths.
 
 gunicorn.conf.py sets HTTPS, 3 workers, a 30 s worker timeout, header limits and umask 077.
 ClamAV has a 15 s subprocess deadline, including database loading. PDF validation may
@@ -162,6 +217,10 @@ Use Gunicorn.
     conflicting framing. Bodyless requests can omit Content-Length.
 
     In production, keep Gunicorn on a private listener behind a proxy or load balancer.
+    The bundled Gunicorn configuration uses TLS. If the proxy terminates TLS and
+    forwards HTTP, coordinate trusted proxy headers and Django HTTPS/CSRF settings with
+    Members 1 and 4. The current Django settings do not configure SECURE_PROXY_SSL_HEADER.
+    Verify redirects and secure cookies on the integrated setup.
     Configure the proxy to enforce actual body size during intake, with an 11 MiB
     ceiling and a 1 MiB default outside the two coursework upload routes. Enable bounded
     request buffering and provision private proxy spool capacity. Forward a validated
@@ -209,8 +268,10 @@ Use Gunicorn.
     are keyed identifiers so lockout can count them without storing the input.
 
     Store logs in a service-owned directory with mode 0700 (SECURELEARN_LOG_DIR,
-    default logs/). Export this variable in the service environment before Gunicorn
-    starts. Install deploy/securelearn.logrotate with paths and ownership
+    default logs/). Create the directory as the service account. Set SECURELEARN_LOG_DIR
+    in the service environment before Gunicorn starts so Django and Gunicorn use the
+    same directory. Log files must be service-owned, single-link regular files with
+    mode 0600. Install deploy/securelearn.logrotate with paths and ownership
     adjusted to the deployment. Run logrotate on a schedule that meets the disk
     budget. The example checks daily and at 10 MiB when invoked and retains seven
     rotations. Rename and create new mode-0600 files; the handlers reopen on the
@@ -230,10 +291,102 @@ Use Gunicorn.
     Member 1, and authentication auditing, retention and production mail delivery
     with Member 4. Production mail delivery must use an approved non-console backend.
 
+3.5 Private-file reconciliation
+
+    Run the default read-only reconciliation after an interrupted upload or restore:
+      python manage.py reconcile_private_files
+    Review missing references, old staged files, unreferenced files, and unsafe entries.
+    Recover missing files from a matching backup when possible. Before using --apply,
+    confirm the database and storage target, stop uncoordinated writers, take a recoverable
+    backup, review candidates, and choose a minimum age in seconds. The command takes
+    an exclusive storage lock and reference-table locks for --apply. Re-run the dry run
+    afterward. See docs/member3/database/operations.md.
+
 ---------------------------------------------------------------------------
 4. TESTS AND SECURITY TOOLS
 ---------------------------------------------------------------------------
-    python manage.py test tests -v 2          # 35 automated tests (TC-01 ... TC-36), ~30 s
+4.1 Isolated Member 3 Django application tests
+
+    Have the database administrator apply the procedure in section 2.4 to a dedicated
+    test role and a separate database named test_securelearn_member3. Grant test database
+    ownership to that role, revoke PUBLIC access, and keep NOCREATEDB and NOCREATEROLE.
+    If the target already exists, verify its owner and confirm its data is disposable.
+    The suite can change the schema and clear data in this database.
+
+    Create a mode-0600 test configuration file with DB_NAME=test_securelearn_member3,
+    DB_USER, DB_PASSWORD, DB_HOST, and DB_PORT for the isolated database. Set
+    SECURELEARN_TEST_ENV to its absolute path. The launcher creates private temporary
+    directories and generates a signing key and encryption key in memory for the run.
+    Run in Bash from the repository root with .venv active and ClamAV installed:
+
+      export SECURELEARN_TEST_ENV="$HOME/.securelearn-test.env"
+      (
+        set -e
+        work=$(mktemp -d /tmp/securelearn-tests.XXXXXXXX)
+        mkdir -m 700 "$work/storage" "$work/storage/tmp" "$work/logs" "$work/tmp"
+        export PRIVATE_STORAGE_ROOT="$work/storage" SECURELEARN_LOG_DIR="$work/logs"
+        export TMPDIR="$work/tmp" MALWARE_SCAN_MODE=demo CLAMSCAN_PATH=/usr/bin/clamscan
+        export CLAMSCAN_DATABASE="$PWD/security/clamav/eicar_test.ndb"
+        printf 'Disposable test directory: %s\n' "$work"
+        python -B - <<'PY'
+import base64
+import os
+from pathlib import Path
+import secrets
+
+from dotenv import dotenv_values
+
+name = "test_securelearn_member3"
+keys = ("DB_NAME", "DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT")
+config = dotenv_values(os.environ["SECURELEARN_TEST_ENV"], interpolate=False)
+if config.get("DB_NAME") != name or any(not config.get(key) for key in keys):
+    raise SystemExit("Supply all five database settings for the isolated test target.")
+os.environ.update({key: config[key] for key in keys})
+os.environ.update(
+    DJANGO_SETTINGS_MODULE="config.settings", DJANGO_DEBUG="False",
+    DJANGO_ALLOWED_HOSTS="localhost,127.0.0.1,testserver", DEMO_TOOLS_ENABLED="False",
+    DJANGO_SECRET_KEY=secrets.token_urlsafe(64),
+    FIELD_ENCRYPTION_KEYS="1:" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+)
+# The permissions regression creates a deliberately readable file inside a private directory.
+os.umask(0o022)
+import django
+from django.conf import settings
+
+settings.DATABASES["default"]["TEST"] = {"NAME": name}
+django.setup()
+from django.db import connection
+from django.test.runner import DiscoverRunner
+
+with connection.cursor() as cursor:
+    cursor.execute("""SELECT current_database(), current_user = %s,
+                      pg_get_userbyid(datdba) = current_user,
+                      NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
+                      AND NOT rolreplication AND NOT rolbypassrls
+                      FROM pg_database, pg_roles
+                      WHERE datname = current_database() AND rolname = current_user""",
+                   [config["DB_USER"]])
+    if cursor.fetchone() != (name, True, True, True):
+        raise SystemExit("The verified restricted role must own the isolated test database.")
+connection.close()
+
+labels = [f"tests.{path.stem}" for path in sorted(Path("tests").glob("test_*.py"))
+          if path.stem != "test_l4_memory_safety"]
+labels.append("tests.test_l4_memory_safety.AppMemorySafetyTests")
+runner = DiscoverRunner(verbosity=2, interactive=False, keepdb=True, parallel=0)
+raise SystemExit(bool(runner.run_tests(labels)))
+PY
+      )
+
+    The explicit TEST.NAME and keepdb reuse the pre-created test target. Django may use
+    its normal maintenance connection to check that the database exists. The explicit
+    class label includes the Lecture 4 application tests and excludes the three
+    standalone C tests. The retained Member 3 run recorded 179 passes on an existing
+    isolated setup. See docs/member3/security-testing/methodology.md and
+    docs/member3/security-testing/evidence/django-application-tests.txt. Keep new output
+    separate from that evidence. Review and remove disposable files when no longer needed.
+
+4.2 Standalone C exercise and security tools
     cd c_exercise && make && ./run_tests.sh   # Lecture 4 C exercise (see c_exercise/README.md)
     bandit -r accounts courses assignments security config -x "*/migrations/*"   # SAST
     semgrep scan --config security/semgrep_rules.yml --metrics off .            # SAST (project rules)
@@ -241,7 +394,9 @@ Use Gunicorn.
     pip-audit -r requirements.txt --require-hashes                              # SCA
     OWASP ZAP 2.16 against https://127.0.0.1:8443/ (see 04_Security_Testing_Report.pdf)   # DAST
     python3 security/demos/tempfile_demo.py   # Lecture 7 temp-file / symlink demo
-The same checks run automatically on every push in .github/workflows/security.yml.
+.github/workflows/security.yml defines the hosted checks for pushes and pull requests.
+Its full-suite Django step includes the C exercise. The listed OWASP ZAP and standalone
+commands can be run separately. Record hosted outcomes after an integrated run.
 
 Useful management commands:
     python manage.py generate_key        new AES-256 key
@@ -250,13 +405,34 @@ Useful management commands:
     python manage.py createsuperuser     create an extra administrator account
 
 ---------------------------------------------------------------------------
-5. DATABASE FILES (02_Database)
+5. MEMBER 3 DATABASE AND SECURITY DOCUMENTATION
 ---------------------------------------------------------------------------
-    schema.sql       structure only (tables, keys, constraints, indexes)
-    sample_data.sql  fictional demo data (passwords are PBKDF2 hashes, personal fields are AES-GCM
-                     ciphertext - they can only be read with the encryption key used when the dump
-                     was made, so prefer `python manage.py seed_demo` on a new installation)
-    ERD.png          entity-relationship diagram
+    docs/member3/database/README.md           Schema, constraints, Chen ERD and runbook
+    docs/member3/technical-report/README.md   Implementation and design
+    docs/member3/security-testing/README.md   Test methods and sanitized evidence
+    docs/member3/contributions/README.md      Attribution and integration handoff
+
+    The schema-only reference export is docs/member3/database/schema.sql. It contains
+    no application data and does not supply Django migration history. Use migrations
+    for installation. Section 2.6 covers optional fictional demo data. The database
+    directory includes editable Draw.io source and SVG and PNG exports of the Chen ERD.
+
+5.1 Integration handoff for Member 1
+
+    This README was checked against repository configuration and retained local evidence.
+    Fresh installation, hosted CI, and production verification remain pending. Reconcile
+    the final source packaging path, Python version, and compatible wheel availability.
+    In hosted CI, preserve the private storage provisioning step before Django checks and
+    verify the full-suite launcher's umask for the private-permissions regression. The
+    local 179-method run excluded the C exercise. M3-17 awaits Member 2 verification.
+
+    Agree on proxy framing, TLS, spool and worker budgets, official signatures, and
+    logrotate paths and scheduling. With Member 4, verify the identity migration window
+    and collation, historical key retention guidance in .env.example, and production
+    mail settings. New database writers must
+    follow the application's concurrency protocol. Review filesystem behavior and rehearse
+    restoration on the intended host. Production capacity and integrated behavior require
+    verification on that deployment.
 
 ---------------------------------------------------------------------------
 6. PROJECT STRUCTURE

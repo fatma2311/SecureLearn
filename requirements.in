@@ -8,6 +8,7 @@ pyotp==2.12.4
 qrcode==8.2
 cryptography==50.0.1
 Pillow==13.0.0
+pypdf==7.3.1
 gunicorn==27.0.1
 python-dotenv==1.2.3
 whitenoise==6.12.0

@@ -23,13 +23,14 @@ from .base import SecureLearnTestCase
 C_DIR = Path(__file__).resolve().parent.parent / "c_exercise"
 
 
-def png_with_size(width, height):
-    """A PNG file whose header declares width x height (the pixel data itself is tiny)."""
+def png_with_size(width, height, *, valid=False):
+    """Make a PNG with actual raster data only when the caller requests it."""
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    pixels = b"\x00" * (height * (1 + 3 * width) if valid else 16)
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-            + chunk(b"IDAT", zlib.compress(b"\x00" * 16)) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
 
 
 class AppMemorySafetyTests(SecureLearnTestCase):
@@ -76,7 +77,7 @@ class AppMemorySafetyTests(SecureLearnTestCase):
         self.assertFalse(Material.objects.filter(title="Big image").exists())
         self.assertTrue(self.events("upload_rejected").exists())
 
-        normal = SimpleUploadedFile("diagram.png", png_with_size(64, 64), content_type="image/png")
+        normal = SimpleUploadedFile("diagram.png", png_with_size(64, 64, valid=True), content_type="image/png")
         response = self.client.post(url, {"title": "Small image", "file": normal})
         self.assertEqual(response.status_code, 302)
 

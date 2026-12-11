@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError, connection, transaction
 from django.urls import reverse
 
+from accounts.management.commands.seed_demo import demo_pdf
 from assignments.models import Submission
 from courses.models import Enrollment
 
@@ -16,12 +17,20 @@ from .base import TEST_STORAGE, SecureLearnTestCase, pdf_upload
 EICAR = (r"X5O!P%@AP[4\PZX54(P^)7CC)7}$" + r"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*").encode()
 
 
+def eicar_pdf():
+    # Preserve the official EICAR test bytes as a PDF comment after the xref table.
+    # https://www.eicar.org/download-anti-malware-testfile/
+    document = demo_pdf("Fictional malware scanner test")
+    return document.replace(b"\nstartxref\n", b"\n%" + EICAR + b"\nstartxref\n", 1)
+
+
 class ResourceTests(SecureLearnTestCase):
 
     def test_tc32_malware_upload_blocked(self):
         """TC-32: a PDF carrying the EICAR test signature is blocked and logged as malware."""
-        infected = SimpleUploadedFile("homework.pdf", b"%PDF-1.4\n" + EICAR + b"\n%%EOF\n")
+        infected = SimpleUploadedFile("homework.pdf", eicar_pdf())
         self.login_as(self.mona)
+        final_files = set((TEST_STORAGE / "submissions").glob("*.pdf"))
         response = self.client.post(reverse("assignments:submit", args=[self.assignment.id]), {"file": infected})
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Submission.objects.filter(student=self.mona).exists())
@@ -31,8 +40,12 @@ class ResourceTests(SecureLearnTestCase):
 
         with self.settings(CLAMSCAN_PATH=""):          # built-in signature check when ClamAV is absent
             response = self.client.post(reverse("assignments:submit", args=[self.assignment.id]),
-                                        {"file": SimpleUploadedFile("hw.pdf", b"%PDF-1.4\n" + EICAR)})
+                                        {"file": SimpleUploadedFile("hw.pdf", eicar_pdf())})
         self.assertEqual(self.events("malware_detected").count(), 2)
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Submission.objects.filter(student=self.mona).exists())
+        self.assertEqual(set((TEST_STORAGE / "submissions").glob("*.pdf")), final_files)
+        self.assertEqual([n for n in os.listdir(TEST_STORAGE / "tmp") if n.endswith(".part")], [])
 
     def test_tc33_request_size_limits(self):
         """TC-33: oversized requests are refused before the body is read; oversized files are not stored."""

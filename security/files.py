@@ -25,9 +25,11 @@ import hashlib
 import logging
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import uuid
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +37,8 @@ from pathlib import Path
 from django.conf import settings
 from django.db import transaction
 from PIL import Image
+
+from security.pdf_validation import PdfResult, inspect_pdf
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +56,14 @@ STORED_NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(pdf|png|jpg|jpeg)$")
 
 MAX_IMAGE_SIDE = 4096                  # pixels (Lecture 4 image dimension example)
 MAX_IMAGE_PIXELS = 4096 * 4096
-# PDF features that can run code or launch programs when opened (Lecture 9)
-PDF_ACTIVE_CONTENT = [b"/JavaScript", b"/JS", b"/Launch", b"/EmbeddedFile", b"/OpenAction"]
+MAX_IMAGE_RASTER_BYTES = 32 * 1024 * 1024
+# Pillow uses four-byte storage for RGB and LA, even though they have fewer bands.
+IMAGE_MODE_BYTES = {"1": 1, "L": 1, "P": 1, "I;16": 2, "I": 4,
+                    "LA": 4, "RGB": 4, "RGBA": 4, "CMYK": 4}
+IMAGE_END_MARKERS = {
+    "PNG": bytes.fromhex("0000000049454e44ae426082"),
+    "JPEG": bytes.fromhex("ffd9"),
+}
 # The EICAR test string: a harmless file that every antivirus treats as a virus, used for testing.
 EICAR_SIGNATURE = b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"
 CHUNK_SIZE = 64 * 1024
@@ -131,25 +141,129 @@ def check_magic_number(extension, first_bytes):
 def inspect_content(extension, temp_path):
     """Step 6: content inspection for PDFs and images."""
     if extension == ".pdf":
-        with open(temp_path, "rb") as pdf_file:
-            data = pdf_file.read()          # at most 10 MB, already enforced
-        for marker in PDF_ACTIVE_CONTENT:
-            if marker in data:
-                raise FileRejected("PDF files with scripts, launch actions or embedded files are not allowed.")
-    else:
-        try:
-            with Image.open(temp_path) as image:     # reads only the header, not the pixels
-                width, height = image.size
-                if not (1 <= width <= MAX_IMAGE_SIDE and 1 <= height <= MAX_IMAGE_SIDE):
-                    raise FileRejected("Image dimensions are too large (maximum 4096 x 4096).")
-                image.verify()                         # checks the file structure without decoding
-        except FileRejected:
-            raise
-        except Image.DecompressionBombError:
-            # Pillow refuses images with more than 2 x MAX_IMAGE_PIXELS before decoding them
-            raise FileRejected("Image dimensions are too large (maximum 4096 x 4096).")
-        except Exception:
-            raise FileRejected("Image file is damaged or not a real image.")
+        result = inspect_pdf(temp_path)
+        if result == PdfResult.ACTIVE_CONTENT:
+            raise FileRejected("PDF files with scripts, launch actions or embedded files are not allowed.")
+        if result == PdfResult.ENCRYPTED:
+            raise FileRejected("Encrypted PDF files are not allowed.")
+        if result == PdfResult.INVALID:
+            raise FileRejected("PDF file is malformed, incomplete or exceeds validation limits.")
+        if result == PdfResult.UNAVAILABLE:
+            raise FileRejected("PDF validation could not be completed. Please try another document.")
+        return
+
+    image_format = "PNG" if extension == ".png" else "JPEG"
+    try:
+        with Image.open(temp_path, formats=[image_format]) as image:
+            check_image_raster(image, image_format)
+            image.verify()
+
+        # Some Pillow plugins accept a missing or damaged terminal marker.
+        marker = IMAGE_END_MARKERS[image_format]
+        with open(temp_path, "rb") as image_file:
+            image_file.seek(-len(marker), os.SEEK_END)
+            if image_file.read() != marker:
+                raise FileRejected("Image file is damaged or incomplete.")
+
+        if image_format == "PNG":
+            check_png_image_data(temp_path)
+
+        # verify() invalidates the first object and does not decode its raster.
+        with Image.open(temp_path, formats=[image_format]) as image:
+            check_image_raster(image, image_format)
+            image.load()
+    except Image.DecompressionBombError:
+        raise FileRejected("Image dimensions are too large (maximum 4096 x 4096).") from None
+    except (OSError, SyntaxError, ValueError, EOFError, struct.error, zlib.error):
+        raise FileRejected("Image file is damaged or incomplete.") from None
+
+
+def check_image_raster(image, image_format):
+    if image.format != image_format:
+        raise FileRejected("Image format does not match its extension.")
+    width, height = image.size
+    pixels = width * height
+    if not (1 <= width <= MAX_IMAGE_SIDE and 1 <= height <= MAX_IMAGE_SIDE and pixels <= MAX_IMAGE_PIXELS):
+        raise FileRejected("Image dimensions are too large (maximum 4096 x 4096).")
+    if getattr(image, "n_frames", 1) != 1 or image.get_format_mimetype() == "image/apng":
+        raise FileRejected("Only single-frame PNG and JPEG images are allowed.")
+    bytes_per_pixel = IMAGE_MODE_BYTES.get(image.mode)
+    if bytes_per_pixel is None:
+        raise FileRejected("Image pixel format is not supported.")
+    if pixels * bytes_per_pixel > MAX_IMAGE_RASTER_BYTES:
+        raise FileRejected("Decoded image exceeds the 32 MiB raster limit.")
+
+
+def _png_scanline_bytes(header):
+    width, height, depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", header)
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    if color_type not in channels or interlace not in (0, 1):
+        raise ValueError("Invalid PNG header")
+
+    # Adam7 describes seven subimages by their origin and horizontal/vertical stride.
+    passes = ((0, 0, 1, 1),) if interlace == 0 else (
+        (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+        (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+    )
+    bits_per_pixel = depth * channels[color_type]
+    total = 0
+    for x, y, x_step, y_step in passes:
+        if width > x and height > y:
+            columns = (width - x + x_step - 1) // x_step
+            rows = (height - y + y_step - 1) // y_step
+            total += rows * (1 + (columns * bits_per_pixel + 7) // 8)
+    return total
+
+
+def check_png_image_data(temp_path):
+    """Check the full zlib stream without retaining the inflated scanlines."""
+    decoder = zlib.decompressobj()
+    with open(temp_path, "rb") as png:
+        # Pillow has already checked the PNG header and chunk CRCs.
+        png.seek(8)
+        if png.read(8) != b"\x00\x00\x00\x0dIHDR":
+            raise ValueError("Invalid PNG header")
+        remaining = _png_scanline_bytes(png.read(13))
+        png.seek(4, os.SEEK_CUR)  # IHDR CRC
+
+        seen_data = False
+        data_ended = False
+        padded_data_chunk = False
+        while True:
+            size, kind = struct.unpack(">I4s", png.read(8))
+            if kind == b"IEND":
+                if (size != 0 or not decoder.eof or remaining
+                        or png.read(4) != IMAGE_END_MARKERS["PNG"][-4:] or png.read(1)):
+                    raise ValueError("Invalid PNG image data")
+                return
+            if kind != b"IDAT":
+                data_ended = seen_data
+                png.seek(size + 4, os.SEEK_CUR)
+                continue
+            if data_ended or padded_data_chunk:
+                raise ValueError("Invalid PNG image data order")
+            seen_data = True
+            while size:
+                block = png.read(min(size, CHUNK_SIZE))
+                if not block:
+                    raise ValueError("Incomplete PNG image data")
+                size -= len(block)
+                while True:
+                    limit = min(CHUNK_SIZE, remaining + 1)
+                    output = decoder.decompress(block, limit)
+                    remaining -= len(output)
+                    if remaining < 0:
+                        raise ValueError("Too many PNG scanline bytes")
+                    if decoder.unused_data:
+                        # PNG permits unused padding at the end of the final IDAT.
+                        padded_data_chunk = True
+                        png.seek(size, os.SEEK_CUR)
+                        size = 0
+                        break
+                    block = decoder.unconsumed_tail
+                    if not block and (decoder.eof or len(output) < limit):
+                        break
+            png.seek(4, os.SEEK_CUR)  # IDAT CRC
 
 
 def scan_for_malware(temp_path):

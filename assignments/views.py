@@ -20,7 +20,7 @@ from security.files import (
     FileRejected, IntegrityFailure, delete_files_on_commit, file_write, private_storage_lock,
     read_verified, staged_upload,
 )
-from security.helpers import file_download_response
+from security.helpers import file_download_response, paginate
 
 from .forms import AssignmentForm, GradeForm, SubmissionForm
 from .models import Assignment, Submission
@@ -264,6 +264,8 @@ def submission_download(request, submission_id):
 
 @role_required(STUDENT)
 def my_grades(request):
-    submissions = (Submission.objects.filter(student=request.user)
-                   .select_related("assignment", "assignment__course").order_by("assignment__course__code"))
-    return render(request, "student/grades.html", {"submissions": submissions})
+    submissions = (
+        Submission.objects.filter(student=request.user)
+        .select_related("assignment__course").order_by("assignment__course__code", "-submitted_at", "-pk")
+    )
+    return render(request, "student/grades.html", {"page": paginate(request, submissions, 20)})

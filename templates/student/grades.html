@@ -4,7 +4,7 @@
 <h1>My grades</h1>
 <table>
   <tr><th>Course</th><th>Assignment</th><th>Grade</th><th>Feedback</th></tr>
-  {% for submission in submissions %}
+  {% for submission in page %}
   <tr><td>{{ submission.assignment.course.code }}</td>
       <td><a href="{% url 'assignments:detail' submission.assignment.id %}">{{ submission.assignment.title }}</a>
           <a href="{% url 'assignments:submission_download' submission.id %}">Download submission</a></td>
@@ -12,4 +12,5 @@
       <td>{{ submission.feedback|linebreaksbr }}</td></tr>
   {% empty %}<tr><td colspan="4">No submissions yet.</td></tr>{% endfor %}
 </table>
+{% include 'partials/pagination.html' %}
 {% endblock %}

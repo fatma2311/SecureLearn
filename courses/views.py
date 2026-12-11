@@ -12,7 +12,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -34,6 +34,7 @@ from security.helpers import file_download_response, paginate
 from .enrollment import EnrollmentRejected, add_enrollments, courses_for_update, remove_enrollment
 from .forms import CourseForm, MaterialUploadForm, SearchForm
 from .models import Course, Enrollment, Material
+from .queries import course_related_count
 
 STUDENT, INSTRUCTOR, ADMIN = User.ROLE_STUDENT, User.ROLE_INSTRUCTOR, User.ROLE_ADMIN
 
@@ -47,19 +48,21 @@ def search_courses(query):
     courses = Course.objects.filter(is_published=True).select_related("instructor")
     if query:
         courses = courses.filter(Q(code__icontains=query) | Q(title__icontains=query))
-    return courses.annotate(student_count=Count("enrollments")).order_by("code")   # stable order for paging
+    return courses.annotate(student_count=course_related_count(Enrollment)).order_by("code")
 
 
 # ------------------------------------------------------------------ students
 @role_required(STUDENT)
 def student_dashboard(request):
-    enrollments = Enrollment.objects.filter(student=request.user).select_related("course")
-    course_ids = [e.course_id for e in enrollments]
-    upcoming = (Assignment.objects.filter(course_id__in=course_ids)
-                .select_related("course").order_by("due_at")[:10])
-    submitted_ids = set(Submission.objects.filter(student=request.user).values_list("assignment_id", flat=True))
-    return render(request, "student/dashboard.html",
-                  {"enrollments": enrollments, "upcoming": upcoming, "submitted_ids": submitted_ids})
+    enrollments = Enrollment.objects.filter(student=request.user)
+    own_submissions = Submission.objects.filter(student=request.user, assignment_id=OuterRef("pk"))
+    upcoming = (
+        Assignment.objects.filter(course_id__in=enrollments.values("course_id"))
+        .annotate(is_submitted=Exists(own_submissions))
+        .select_related("course").order_by("due_at", "pk")[:10]
+    )
+    courses_page = paginate(request, enrollments.select_related("course").order_by("-enrolled_at", "-pk"), 15)
+    return render(request, "student/dashboard.html", {"page": courses_page, "upcoming": upcoming})
 
 
 @role_required(STUDENT, INSTRUCTOR, ADMIN)
@@ -71,10 +74,12 @@ def catalog(request):
             query = form.cleaned_data["q"]
         else:
             log_event(request, "invalid_input", "rejected search text")
-    page = paginate(request, search_courses(query), per_page=10)
-    enrolled_ids = set(Enrollment.objects.filter(student=request.user).values_list("course_id", flat=True))
-    return render(request, "student/catalog.html",
-                  {"form": form, "page": page, "query": query, "enrolled_ids": enrolled_ids})
+    courses = search_courses(query)
+    if request.user.is_student:
+        own_enrollment = Enrollment.objects.filter(student=request.user, course_id=OuterRef("pk"))
+        courses = courses.annotate(is_enrolled=Exists(own_enrollment))
+    page = paginate(request, courses, per_page=10)
+    return render(request, "student/catalog.html", {"form": form, "page": page, "query": query})
 
 
 @role_required(STUDENT, INSTRUCTOR, ADMIN)
@@ -163,12 +168,15 @@ def material_download(request, material_id):
 # ------------------------------------------------------------------ instructors
 @role_required(INSTRUCTOR)
 def instructor_dashboard(request):
-    courses = (Course.objects.filter(instructor=request.user)
-               .annotate(student_count=Count("enrollments", distinct=True),
-                         assignment_count=Count("assignments", distinct=True)))
-    to_grade = (Submission.objects.filter(assignment__course__instructor=request.user, grade__isnull=True)
-                .select_related("assignment", "student", "assignment__course")[:20])
-    return render(request, "instructor/dashboard.html", {"courses": courses, "to_grade": to_grade})
+    courses = Course.objects.filter(instructor=request.user).annotate(
+        student_count=course_related_count(Enrollment),
+        assignment_count=course_related_count(Assignment),
+    ).order_by("code")
+    to_grade = (
+        Submission.objects.filter(assignment__course__instructor=request.user, grade__isnull=True)
+        .select_related("assignment__course", "student").order_by("-submitted_at", "-pk")[:20]
+    )
+    return render(request, "instructor/dashboard.html", {"page": paginate(request, courses, 15), "to_grade": to_grade})
 
 
 @role_required(INSTRUCTOR, ADMIN)

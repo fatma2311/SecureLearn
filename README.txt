@@ -172,6 +172,33 @@ Use Gunicorn.
     and up to 5 s PDF deadlines. Tune buffering, timeout and concurrency settings under
     realistic upload load and coordinate shared middleware and proxy settings with Member 1.
 
+3.3 Concurrency and capacity
+
+    The student and instructor course dashboards display 15 rows per page. The student
+    assignment preview shows at most 10 rows and the grading queue at most 20.
+    My grades shows 20 submissions per page, including historical download links.
+    Page-number navigation still uses database counts and offsets. Monitor query latency
+    as the catalog, enrollments, and grade history grow.
+
+    The default three synchronous Gunicorn workers can process at most three requests
+    at once per instance. Size admission and queues across all instances, including
+    during rolling deployments. Reserve memory and CPU for Django, the database,
+    and the largest measured mix of concurrent uploads and downloads.
+
+    An upload has a 10 MiB file limit. A request spool and a validation-stage copy
+    can coexist, so reserve space for both and for proxy buffers. Image decoding
+    permits a 32 MiB raster plus decoder overhead. Each PDF subprocess has a 256 MiB
+    address-space cap, not a measured resident memory footprint. Validation completes
+    before ClamAV starts for the same upload. ClamAV loads the official signature
+    database for each scan and can dominate peak memory across concurrent workers.
+    Keep these subprocesses within the application's deployment resource budgets.
+
+    Downloads verify up to 10 MiB in memory before serving the same bytes. Three
+    simultaneous downloads therefore allow roughly 30 MiB of payload buffers per
+    instance, plus application and proxy overhead. Measure peak memory, CPU,
+    spool usage, and latency with the official database before increasing concurrency.
+    Coordinate worker counts and proxy admission limits with Member 1.
+
 ---------------------------------------------------------------------------
 4. TESTS AND SECURITY TOOLS
 ---------------------------------------------------------------------------

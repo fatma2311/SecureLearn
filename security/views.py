@@ -19,6 +19,7 @@ from accounts.decorators import role_required
 from accounts.models import User
 from courses.enrollment import EnrollmentRejected, add_enrollments, remove_enrollment
 from courses.models import Course, Enrollment
+from courses.queries import course_related_count
 
 from .csv_import import CSVRejected, parse_enrollment_csv
 from .events import log_event
@@ -37,13 +38,19 @@ ADMIN = User.ROLE_ADMIN
 def admin_dashboard(request):
     since = timezone.now() - timedelta(hours=24)
     last_24h = SecurityEvent.objects.filter(created_at__gte=since, category="security")
+    user_counts = User.objects.aggregate(
+        student=Count("pk", filter=Q(role=User.ROLE_STUDENT)),
+        instructor=Count("pk", filter=Q(role=User.ROLE_INSTRUCTOR)),
+        admin=Count("pk", filter=Q(role=User.ROLE_ADMIN)),
+        pending_instructors=Count("pk", filter=Q(role=User.ROLE_INSTRUCTOR, is_active=False)),
+    )
     context = {
-        "user_counts": dict(User.objects.values_list("role").annotate(n=Count("id"))),
-        "pending_instructors": User.objects.filter(role=User.ROLE_INSTRUCTOR, is_active=False).count(),
+        "user_counts": user_counts,
+        "pending_instructors": user_counts["pending_instructors"],
         "course_count": Course.objects.count(),
         "enrollment_count": Enrollment.objects.count(),
-        "events_by_type": last_24h.values("event_type").annotate(n=Count("id")).order_by("-n")[:8],
-        "critical_events": SecurityEvent.objects.filter(severity="critical")[:10],
+        "events_by_type": last_24h.values("event_type").annotate(n=Count("id")).order_by("-n", "event_type")[:8],
+        "critical_events": SecurityEvent.objects.filter(severity="critical").order_by("-created_at", "-pk")[:10],
     }
     return render(request, "adminpanel/dashboard.html", context)
 
@@ -113,13 +120,13 @@ def user_action(request, user_id, action):
 # ------------------------------------------------------------------ courses and enrollments
 @role_required(ADMIN)
 def course_list(request):
-    courses = Course.objects.select_related("instructor").annotate(student_count=Count("enrollments"))
+    courses = Course.objects.select_related("instructor").annotate(student_count=course_related_count(Enrollment)).order_by("code")
     return render(request, "adminpanel/courses.html", {"page": paginate(request, courses, 15)})
 
 
 @role_required(ADMIN)
 def enrollment_list(request):
-    enrollments = Enrollment.objects.select_related("student", "course")
+    enrollments = Enrollment.objects.select_related("student", "course").order_by("-enrolled_at", "-pk")
     raw_course_id = request.GET.get("course", "")
     # Course uses BigAutoField, backed by a signed PostgreSQL bigint.
     course_id = parse_positive_ascii_int(raw_course_id, max_value=2**63 - 1)
@@ -188,7 +195,7 @@ def security_events(request):
                 events = events.filter(**{field: form.cleaned_data[field]})
         if form.cleaned_data["username"]:
             events = events.filter(username__iexact=form.cleaned_data["username"])
-    return render(request, "adminpanel/events.html", {"form": form, "page": paginate(request, events, 25)})
+    return render(request, "adminpanel/events.html", {"form": form, "page": paginate(request, events.order_by("-created_at", "-pk"), 25)})
 
 
 # ------------------------------------------------------------------ error pages (Lecture 3)

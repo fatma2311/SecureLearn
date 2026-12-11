@@ -53,7 +53,7 @@ for input in inputs/*.txt; do
     for program in $PROGRAMS; do
         out="results/${name}__${program}.txt"
         echo "### $program $input" > "$out"
-        timeout 10 "./$program" "$input" >> "$out" 2>&1
+        { timeout 10 "./$program" "$input" >> "$out" 2>&1; } 2>/dev/null   # crashes are expected here
         code=$?
         echo "### exit code: $code" >> "$out"
         printf '%-28s %-22s exit=%s\n' "$name" "$program" "$code"

@@ -20,16 +20,23 @@ store_upload() runs these checks IN ORDER. Any failure raises FileRejected and n
 The file we validate is the exact file we keep: we never re-open the upload by its
 original name after checking it, so it cannot be swapped between check and use (TOCTOU).
 """
+import fcntl
 import hashlib
+import logging
 import os
 import re
 import subprocess
 import tempfile
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from django.conf import settings
+from django.db import transaction
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 # extension -> list of accepted "magic numbers" (the first bytes of a real file of that type)
 ALLOWED_TYPES = {
@@ -176,11 +183,58 @@ def scan_for_malware(temp_path):
         raise FileRejected("The file could not be scanned. Please try again later.")
 
 
-def store_upload(uploaded_file, subfolder):
-    """
-    Run all checks and save the file privately.
-    Returns a dict with stored_name, original_name, content_type, size_bytes, sha256.
-    """
+@contextmanager
+def private_storage_lock(*, exclusive=False):
+    """Serialize destructive reconciliation with cooperating storage writers."""
+    root = Path(settings.PRIVATE_STORAGE_ROOT)
+    if exclusive and root.is_symlink():
+        raise ValueError("Refusing to reconcile a symlinked storage root.")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / ".write.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        mode = fcntl.LOCK_EX | fcntl.LOCK_NB if exclusive else fcntl.LOCK_SH
+        fcntl.flock(fd, mode)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _cleanup_path(path):
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Could not clean up private upload; reconciliation is required.")
+
+
+@dataclass
+class StagedUpload:
+    path: Path
+    subfolder: str
+    metadata: dict
+    promoted: bool = False
+
+    def promote(self):
+        final_path = private_folder(self.subfolder) / self.metadata["stored_name"]
+        # Reserve the name without overwriting any existing file, even on a UUID collision.
+        descriptor = os.open(final_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.close(descriptor)
+            os.replace(self.path, final_path)
+        except BaseException:
+            _cleanup_path(final_path)
+            raise
+        self.promoted = True
+        return self.metadata
+
+    def discard_promoted(self):
+        if self.promoted:
+            _cleanup_path(Path(settings.PRIVATE_STORAGE_ROOT) / self.subfolder / self.metadata["stored_name"])
+
+
+@contextmanager
+def staged_upload(uploaded_file, subfolder):
+    """Validate untrusted bytes and keep them private until the caller promotes them."""
     # Django already strips folders from uploaded names (basename); we check the name again
     # anyway, so this function is also safe if it is ever called with another source.
     original_name = uploaded_file.name or ""
@@ -197,22 +251,55 @@ def store_upload(uploaded_file, subfolder):
         inspect_content(extension, temp_path)
         scan_for_malware(temp_path)
 
-        stored_name = uuid.uuid4().hex + extension          # random name: no collisions, nothing to guess
-        final_path = private_folder(subfolder) / stored_name
-        os.chmod(temp_path, 0o600)                          # owner read/write only, never executable
-        os.replace(temp_path, final_path)                   # atomic rename of the file we checked
-    except Exception:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise
+        yield StagedUpload(Path(temp_path), subfolder, {
+            "stored_name": uuid.uuid4().hex + extension,
+            "original_name": original_name,
+            "content_type": CONTENT_TYPES[extension],
+            "size_bytes": size,
+            "sha256": sha256_hex,
+        })
+    finally:
+        _cleanup_path(temp_path)
 
-    return {
-        "stored_name": stored_name,
-        "original_name": original_name,
-        "content_type": CONTENT_TYPES[extension],
-        "size_bytes": size,
-        "sha256": sha256_hex,
-    }
+
+def store_upload(uploaded_file, subfolder):
+    """Run all checks, publish privately, and return the existing metadata dict."""
+    with private_storage_lock(), staged_upload(uploaded_file, subfolder) as staged:
+        return staged.promote()
+
+
+@contextmanager
+def file_write(staged=None):
+    """Own the outer transaction so rollback cleanup cannot race a later commit."""
+    reached_commit = False
+    try:
+        with transaction.atomic(durable=True):
+            yield
+            reached_commit = not transaction.get_rollback()
+    except BaseException as error:
+        sqlstate = getattr(error.__cause__, "sqlstate", "") or ""
+        # A connection failure during COMMIT can leave the outcome unknown.
+        # Only delete a promoted file if PostgreSQL explicitly rejected the commit.
+        known_rollback = not reached_commit or sqlstate.startswith("23") or sqlstate in {"40001", "40P01"}
+        if staged is not None and known_rollback:
+            staged.discard_promoted()
+        raise
+    if staged is not None and not reached_commit:
+        staged.discard_promoted()
+
+
+def delete_files_on_commit(references):
+    """Schedule cleanup only after the rows no longer reference these names."""
+    references = tuple(references)
+
+    def cleanup():
+        for subfolder, name in references:
+            try:
+                delete_stored(subfolder, name)
+            except Exception:
+                logger.warning("Could not remove a retired private file; reconciliation is required.")
+
+    transaction.on_commit(cleanup, robust=True)
 
 
 def safe_private_path(subfolder, stored_name):
@@ -247,7 +334,9 @@ def read_verified(subfolder, stored_name, expected_sha256):
 
 def delete_stored(subfolder, stored_name):
     """Delete a stored file (used when a material/submission is deleted or replaced)."""
-    try:
-        os.remove(safe_private_path(subfolder, stored_name))
-    except FileNotFoundError:
-        pass
+    if not STORED_NAME_PATTERN.fullmatch(stored_name):
+        return
+    folder = private_folder(subfolder)
+    if folder.is_symlink():
+        raise ValueError("Refusing to delete from a symlinked storage folder.")
+    (folder / stored_name).unlink(missing_ok=True)

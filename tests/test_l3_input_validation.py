@@ -46,14 +46,15 @@ class InputValidationTests(SecureLearnTestCase):
                                                **store_upload(pdf_upload("work.pdf"), "submissions"))
         self.login_as(self.sara)
         url = reverse("assignments:grade", args=[submission.id])
+        revision = self.client.get(url).context["revision"]
         for bad_grade in ["-5", "101", "abc", "1e3", ""]:
-            response = self.client.post(url, {"grade": bad_grade, "feedback": "x"})
+            response = self.client.post(url, {"grade": bad_grade, "feedback": "x", "revision": revision})
             self.assertEqual(response.status_code, 200, bad_grade)
             self.assertIn("grade", response.context["form"].errors, bad_grade)
         submission.refresh_from_db()
         self.assertIsNone(submission.grade)
 
-        response = self.client.post(url, {"grade": "87", "feedback": "Good work"})
+        response = self.client.post(url, {"grade": "87", "feedback": "Good work", "revision": revision})
         self.assertEqual(response.status_code, 302)
         submission.refresh_from_db()
         self.assertEqual(submission.grade, 87)

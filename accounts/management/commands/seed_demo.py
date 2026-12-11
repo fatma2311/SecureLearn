@@ -16,7 +16,7 @@ from django.utils import timezone
 from accounts.models import User
 from assignments.models import Assignment, Submission
 from courses.models import Course, Enrollment, Material
-from security.files import store_upload
+from security.files import private_storage_lock, store_upload
 
 DEMO_PASSWORD = "SecureLearn#2026"
 
@@ -61,7 +61,8 @@ def demo_pdf(text):
 class Command(BaseCommand):
     help = "Create fictional demo accounts, courses, materials, assignments and a graded submission."
 
-    @transaction.atomic
+    @private_storage_lock()
+    @transaction.atomic(durable=True)
     def handle(self, *args, **options):
         if User.objects.filter(username="admin.demo").exists():
             self.stdout.write("Demo data already exists - nothing to do.")

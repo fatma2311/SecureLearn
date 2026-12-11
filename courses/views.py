@@ -9,6 +9,7 @@ Every view starts with an access check:
 from contextlib import nullcontext
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import Http404
@@ -18,8 +19,14 @@ from django.views.decorators.http import require_POST
 from accounts.decorators import deny, role_required
 from accounts.models import User
 from assignments.models import Assignment, Submission
+from assignments.writes import (
+    assignments_for_update, lock_managed_course, materials_for_update, submissions_for_update,
+)
 from security.events import log_event
-from security.files import FileRejected, IntegrityFailure, delete_stored, read_verified, store_upload
+from security.files import (
+    FileRejected, IntegrityFailure, delete_files_on_commit, file_write, private_storage_lock,
+    read_verified, staged_upload,
+)
 from security.helpers import file_download_response, paginate
 
 from .enrollment import EnrollmentRejected, add_enrollments, courses_for_update, remove_enrollment
@@ -199,13 +206,19 @@ def course_delete(request, course_id):
     course = get_object_or_404(Course, pk=course_id)
     if not course.can_manage(request.user):
         deny(request, f"delete of course {course_id} by non-owner")
-    # remove the private files first, then the database rows
-    for material in course.materials.all():
-        delete_stored("materials", material.stored_name)
-    for submission in Submission.objects.filter(assignment__course=course):
-        delete_stored("submissions", submission.stored_name)
-    code = course.code
-    course.delete()
+    try:
+        with private_storage_lock(), file_write():
+            course, _ = lock_managed_course(course_id, request.user.pk)
+            assignment_ids = list(assignments_for_update().filter(course=course).values_list("pk", flat=True))
+            submissions = submissions_for_update().filter(assignment_id__in=assignment_ids)
+            materials = materials_for_update().filter(course=course)
+            references = [("submissions", name) for name in submissions.values_list("stored_name", flat=True)]
+            references.extend(("materials", name) for name in materials.values_list("stored_name", flat=True))
+            code = course.code
+            course.delete()
+            delete_files_on_commit(references)
+    except PermissionDenied as error:
+        deny(request, str(error))
     log_event(request, "course_changed", f"deleted {code}")
     messages.success(request, f"Course {code} deleted.")
     return redirect("accounts:dashboard")
@@ -219,14 +232,19 @@ def material_upload(request, course_id):
     form = MaterialUploadForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
         try:
-            stored = store_upload(form.cleaned_data["file"], "materials")
+            with private_storage_lock(), staged_upload(form.cleaned_data["file"], "materials") as staged:
+                with file_write(staged):
+                    course, actor = lock_managed_course(course_id, request.user.pk)
+                    stored = staged.promote()
+                    Material.objects.create(course=course, title=form.cleaned_data["title"],
+                                            uploaded_by=actor, **stored)
         except FileRejected as error:
             event = "malware_detected" if error.malware else "upload_rejected"
             log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
             form.add_error("file", str(error))
+        except PermissionDenied as error:
+            deny(request, str(error))
         else:
-            Material.objects.create(course=course, title=form.cleaned_data["title"],
-                                    uploaded_by=request.user, **stored)
             log_event(request, "file_uploaded", f"material for {course.code}: {stored['stored_name']}")
             messages.success(request, "Material uploaded.")
             return redirect("courses:course_detail", course_id=course.id)
@@ -239,8 +257,16 @@ def material_delete(request, material_id):
     material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
     if not material.course.can_manage(request.user):
         deny(request, f"delete of material {material_id} by non-owner")
-    delete_stored("materials", material.stored_name)
-    material.delete()
+    course_id = material.course_id
+    try:
+        with private_storage_lock(), file_write():
+            course, _ = lock_managed_course(course_id, request.user.pk)
+            material = get_object_or_404(materials_for_update(), pk=material_id, course=course)
+            references = [("materials", material.stored_name)]
+            material.delete()
+            delete_files_on_commit(references)
+    except PermissionDenied as error:
+        deny(request, str(error))
     log_event(request, "file_deleted", f"material {material_id}")
     messages.success(request, "Material deleted.")
-    return redirect("courses:course_detail", course_id=material.course_id)
+    return redirect("courses:course_detail", course_id=course_id)

@@ -76,6 +76,21 @@ least-privilege features of Lecture 7.
       CLAMSCAN_DATABASE=/home/securelearn/SecureLearn/security/clamav/eicar_test.ndb
     and DEMO_TOOLS_ENABLED=True.
 
+    Before starting Django, provision PRIVATE_STORAGE_ROOT and its tmp subdirectory as
+    the account that runs Django (mode 0700). For the default path, from this repository:
+      mkdir -m 700 private_storage
+      mkdir -m 700 private_storage/tmp
+    Run these only for missing directories. For an existing installation, inspect ownership
+    and permissions while writers are stopped. Resolve any unsafe entries before resuming.
+    The application does not change existing ownership or modes. Managed directories must
+    be service-owned and mode 0700. Managed files must be service-owned regular files with
+    mode 0600 and one link. Use an absolute path with trusted, non-symlinked parents, on one
+    Linux filesystem supporting flock, hard links, directory descriptors and /proc/self/fd.
+    On WSL2, use the Linux filesystem under /home and keep private storage outside all
+    web-served directories. Stop any uncoordinated storage writers before reconciliation.
+    GitHub Actions provisions its own root under RUNNER_TEMP and exports PRIVATE_STORAGE_ROOT
+    before Django checks and tests. Coordinate changes to this workflow with Member 1.
+
 2.6 Database tables, static files, demo data
     python manage.py migrate
     python manage.py collectstatic --noinput
@@ -92,6 +107,9 @@ least-privilege features of Lecture 7.
 ---------------------------------------------------------------------------
 3. RUNNING
 ---------------------------------------------------------------------------
+    As the Django service account, run the required pre-start check and resolve any errors:
+      python manage.py check
+
     gunicorn -c gunicorn.conf.py config.wsgi
     Open  https://localhost:8443/   (accept the self-signed certificate warning once)
 

@@ -6,39 +6,32 @@ store_upload() runs these checks IN ORDER. Any failure raises FileRejected and n
  1. Original filename: no folders, no "..", allow-listed characters      (L7 path traversal)
  2. Extension must be on the allow list                                   (L7)
  3. Declared size checked BEFORE reading                                  (L4/L9)
- 4. Content copied in chunks into a private temp file made by mkstemp:
-    random name, created with O_EXCL, permissions 600                     (L7 temp files, TOCTOU)
-    - running byte total stops the copy past the limit                    (L9 bounded reading)
-    - SHA-256 calculated while copying                                    (L9 integrity)
- 5. Magic number (first bytes) must match the extension                   (L7 content validation)
- 6. Content inspection: PDFs with active content and oversized images
-    are rejected                                                          (L4 image limits, L9)
- 7. Malware check: EICAR signature + ClamAV if installed                  (L9)
- 8. The SAME temp file we checked is renamed (atomic os.replace) to a
-    random UUID name inside the private storage folder                    (L7 naming, TOCTOU)
-
-The file we validate is the exact file we keep: we never re-open the upload by its
-original name after checking it, so it cannot be swapped between check and use (TOCTOU).
+ 4. Copy bounded chunks to an exclusively created private file and calculate SHA-256.
+ 5. Check content magic, inspect the file, and scan the same inode for malware.
+ 6. Publish that inode under a new name without overwriting an existing file.
 """
-import fcntl
+import errno
 import hashlib
 import logging
 import os
 import re
+import secrets
 import struct
 import subprocess
-import tempfile
 import uuid
 import zlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
 from PIL import Image
 
 from security.pdf_validation import PdfResult, inspect_pdf
+from security.private_storage import (
+    FINAL_STORAGE_FOLDERS, STORED_NAME_PATTERN, UnsafeStorage, fd_path, is_private_file, open_private_file,
+    private_storage_lock, storage_directory, unlink_file, verify_current_directory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +45,6 @@ ALLOWED_TYPES = {
 CONTENT_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
 ORIGINAL_NAME_PATTERN = re.compile(r"^[\w\- ().]{1,100}$")       # display name only, never used on disk
-STORED_NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(pdf|png|jpg|jpeg)$")
 
 MAX_IMAGE_SIDE = 4096                  # pixels (Lecture 4 image dimension example)
 MAX_IMAGE_PIXELS = 4096 * 4096
@@ -83,15 +75,6 @@ class IntegrityFailure(Exception):
     """A stored file no longer matches the SHA-256 recorded at upload time."""
 
 
-def private_folder(subfolder):
-    """Private storage folder (created with permissions 700). subfolder is chosen by our code, not the user."""
-    if subfolder not in ("materials", "submissions"):
-        raise ValueError("Unknown storage folder")
-    folder = Path(settings.PRIVATE_STORAGE_ROOT) / subfolder
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return folder
-
-
 def check_original_name(original_name):
     """Step 1 + 2: reject paths and odd names; return the lower-case extension."""
     if "/" in original_name or "\\" in original_name or ".." in original_name:
@@ -104,32 +87,19 @@ def check_original_name(original_name):
     return extension
 
 
-def copy_to_private_temp(uploaded_file, max_bytes):
-    """
-    Step 4: copy the upload into a new private temp file, chunk by chunk.
-    Returns (temp_path, sha256_hex, size, first_bytes).
-    """
-    temp_dir = Path(settings.FILE_UPLOAD_TEMP_DIR)
-    temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # mkstemp = random name + O_CREAT|O_EXCL + mode 600: it cannot follow a planted symlink.
-    file_descriptor, temp_path = tempfile.mkstemp(dir=temp_dir, suffix=".part")
+def copy_upload(uploaded_file, temp_file):
     sha256 = hashlib.sha256()
     total = 0
     first_bytes = b""
-    try:
-        with os.fdopen(file_descriptor, "wb") as temp_file:
-            for chunk in uploaded_file.chunks(CHUNK_SIZE):
-                total += len(chunk)
-                if total > max_bytes:                         # stop before using more disk/memory
-                    raise FileRejected("File is larger than the 10 MB limit.")
-                if len(first_bytes) < 16:
-                    first_bytes += chunk[: 16 - len(first_bytes)]
-                sha256.update(chunk)
-                temp_file.write(chunk)
-    except Exception:
-        os.remove(temp_path)
-        raise
-    return temp_path, sha256.hexdigest(), total, first_bytes
+    for chunk in uploaded_file.chunks(CHUNK_SIZE):
+        total += len(chunk)
+        if total > settings.MAX_UPLOAD_BYTES:
+            raise FileRejected("File is larger than the 10 MB limit.")
+        if len(first_bytes) < 16:
+            first_bytes += chunk[:16 - len(first_bytes)]
+        sha256.update(chunk)
+        temp_file.write(chunk)
+    return sha256.hexdigest(), total, first_bytes
 
 
 def check_magic_number(extension, first_bytes):
@@ -138,10 +108,10 @@ def check_magic_number(extension, first_bytes):
         raise FileRejected("File content does not match its extension.")
 
 
-def inspect_content(extension, temp_path):
+def inspect_content(extension, temp_path, *, pass_fds=()):
     """Step 6: content inspection for PDFs and images."""
     if extension == ".pdf":
-        result = inspect_pdf(temp_path)
+        result = inspect_pdf(temp_path, pass_fds=pass_fds)
         if result == PdfResult.ACTIVE_CONTENT:
             raise FileRejected("PDF files with scripts, launch actions or embedded files are not allowed.")
         if result == PdfResult.ENCRYPTED:
@@ -266,7 +236,7 @@ def check_png_image_data(temp_path):
             png.seek(4, os.SEEK_CUR)  # IDAT CRC
 
 
-def scan_for_malware(temp_path):
+def scan_for_malware(temp_path, *, pass_fds=()):
     """
     Step 7 (Lecture 9).
       - If ClamAV is configured (CLAMSCAN_PATH), the file is scanned by ClamAV.
@@ -286,7 +256,7 @@ def scan_for_malware(temp_path):
         command.append("--database=" + settings.CLAMSCAN_DATABASE)
     command.append(temp_path)
     try:
-        result = subprocess.run(command, shell=False, capture_output=True,
+        result = subprocess.run(command, shell=False, capture_output=True, pass_fds=pass_fds,
                                 timeout=settings.CLAMSCAN_TIMEOUT_SECONDS)   # L9: execution timeout
     except (subprocess.TimeoutExpired, OSError):
         raise FileRejected("The file could not be scanned. Please try again later.")
@@ -297,60 +267,65 @@ def scan_for_malware(temp_path):
         raise FileRejected("The file could not be scanned. Please try again later.")
 
 
-@contextmanager
-def private_storage_lock(*, exclusive=False):
-    """Serialize destructive reconciliation with cooperating storage writers."""
-    root = Path(settings.PRIVATE_STORAGE_ROOT)
-    if exclusive and root.is_symlink():
-        raise ValueError("Refusing to reconcile a symlinked storage root.")
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = root / ".write.lock"
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def _cleanup_file(directory, name, expected, *, links=1):
     try:
-        mode = fcntl.LOCK_EX | fcntl.LOCK_NB if exclusive else fcntl.LOCK_SH
-        fcntl.flock(fd, mode)
-        yield
-    finally:
-        os.close(fd)
-
-
-def _cleanup_path(path):
-    try:
-        Path(path).unlink(missing_ok=True)
+        unlink_file(directory, name, expected=expected, links=links)
     except OSError:
         logger.warning("Could not clean up private upload; reconciliation is required.")
 
 
 @dataclass
 class StagedUpload:
-    path: Path
+    directory: int
+    name: str
+    source_fd: int
     subfolder: str
     metadata: dict
-    promoted: bool = False
+    stack: ExitStack
+    final_directory: int | None = None
 
     def promote(self):
-        final_path = private_folder(self.subfolder) / self.metadata["stored_name"]
-        # Reserve the name without overwriting any existing file, even on a UUID collision.
-        descriptor = os.open(final_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        if self.final_directory is not None:
+            raise RuntimeError("Upload is already promoted.")
+        verify_current_directory("tmp", self.directory)
+        final = self.stack.enter_context(storage_directory(self.subfolder, create=True))
+        verify_current_directory(self.subfolder, final)
+        name = self.metadata["stored_name"]
+        source = os.fstat(self.source_fd)
+        if not is_private_file(source):
+            raise UnsafeStorage("Staged upload no longer has safe file metadata.")
+        # linkat follows the proc descriptor to the exact validated inode. It also
+        # atomically refuses an existing name, including links and special files.
         try:
-            os.close(descriptor)
-            os.replace(self.path, final_path)
-        except BaseException:
-            _cleanup_path(final_path)
+            os.link(fd_path(self.source_fd), name, dst_dir_fd=final, follow_symlinks=True)
+        except OSError as error:
+            if error.errno in (errno.EXDEV, errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM):
+                raise UnsafeStorage(
+                    "Cannot publish the validated inode. Use a Linux storage filesystem that supports "
+                    "hard links through /proc/self/fd, with staging and final directories on the same filesystem."
+                ) from error
             raise
-        self.promoted = True
+        try:
+            unlink_file(self.directory, self.name, expected=source, links=2)
+            if not is_private_file(os.fstat(self.source_fd)):
+                raise UnsafeStorage("Promoted upload does not have safe file metadata.")
+            verify_current_directory(self.subfolder, final)
+        except BaseException:
+            _cleanup_file(final, name, source, links=os.fstat(self.source_fd).st_nlink)
+            raise
+        self.final_directory = final
         return self.metadata
 
     def discard_promoted(self):
-        if self.promoted:
-            _cleanup_path(Path(settings.PRIVATE_STORAGE_ROOT) / self.subfolder / self.metadata["stored_name"])
+        if self.final_directory is not None:
+            _cleanup_file(self.final_directory, self.metadata["stored_name"], os.fstat(self.source_fd))
 
 
 @contextmanager
 def staged_upload(uploaded_file, subfolder):
-    """Validate untrusted bytes and keep them private until the caller promotes them."""
-    # Django already strips folders from uploaded names (basename); we check the name again
-    # anyway, so this function is also safe if it is ever called with another source.
+    """Keep an owned staging inode open through validation, publication and rollback."""
+    if subfolder not in FINAL_STORAGE_FOLDERS:
+        raise ValueError("Unknown private storage destination")
     original_name = uploaded_file.name or ""
     extension = check_original_name(original_name)
 
@@ -359,21 +334,31 @@ def staged_upload(uploaded_file, subfolder):
     if uploaded_file.size == 0:
         raise FileRejected("The file is empty.")
 
-    temp_path, sha256_hex, size, first_bytes = copy_to_private_temp(uploaded_file, settings.MAX_UPLOAD_BYTES)
-    try:
-        check_magic_number(extension, first_bytes)
-        inspect_content(extension, temp_path)
-        scan_for_malware(temp_path)
+    with ExitStack() as stack:
+        directory = stack.enter_context(storage_directory("tmp", create=True))
+        name = "tmp" + secrets.token_hex(16) + ".part"
+        fd = open_private_file(directory, name, os.O_WRONLY | os.O_EXCL, create=True)
+        source = os.fstat(fd)
+        stack.callback(_cleanup_file, directory, name, source)
+        with os.fdopen(fd, "wb") as temp_file:
+            sha256_hex, size, first_bytes = copy_upload(uploaded_file, temp_file)
+            temp_file.flush()
+            read_fd = open_private_file(directory, name, os.O_RDONLY)
+            stack.callback(os.close, read_fd)
+            if not os.path.samestat(source, os.fstat(read_fd)):
+                raise UnsafeStorage("The staged upload was replaced before validation.")
 
-        yield StagedUpload(Path(temp_path), subfolder, {
+        check_magic_number(extension, first_bytes)
+        inspect_content(extension, fd_path(read_fd), pass_fds=(read_fd,))
+        scan_for_malware(fd_path(read_fd), pass_fds=(read_fd,))
+
+        yield StagedUpload(directory, name, read_fd, subfolder, {
             "stored_name": uuid.uuid4().hex + extension,
             "original_name": original_name,
             "content_type": CONTENT_TYPES[extension],
             "size_bytes": size,
             "sha256": sha256_hex,
-        })
-    finally:
-        _cleanup_path(temp_path)
+        }, stack)
 
 
 def store_upload(uploaded_file, subfolder):
@@ -416,41 +401,29 @@ def delete_files_on_commit(references):
     transaction.on_commit(cleanup, robust=True)
 
 
-def safe_private_path(subfolder, stored_name):
-    """
-    Build the full path of a stored file and prove it is inside the storage folder (Lecture 7).
-    Even though stored_name comes from our database, we still:
-      - check it against the strict UUID pattern (allow list), and
-      - resolve the real path (follows symlinks, removes "..") and check it stays inside the base folder.
-    """
+def read_verified(subfolder, stored_name, expected_sha256):
+    """Hash and return the same bounded bytes from a verified regular file."""
     if not STORED_NAME_PATTERN.fullmatch(stored_name):
         raise FileNotFoundError("Invalid stored file name")
-    base = os.path.realpath(private_folder(subfolder))
-    full_path = os.path.realpath(os.path.join(base, stored_name))
-    if os.path.commonpath([base, full_path]) != base:
-        raise FileNotFoundError("Path is outside the storage folder")
-    return full_path
-
-
-def read_verified(subfolder, stored_name, expected_sha256):
-    """
-    Read a stored file and check its SHA-256 (Lecture 9 integrity verification).
-    The file is read once into memory (max 10 MB) and the SAME bytes are hashed and sent,
-    so the file cannot change between the check and the download.
-    """
-    full_path = safe_private_path(subfolder, stored_name)
-    with open(full_path, "rb") as stored_file:
-        data = stored_file.read(settings.MAX_UPLOAD_BYTES + 1)
+    if subfolder not in FINAL_STORAGE_FOLDERS:
+        raise ValueError("Unknown private storage destination")
+    with storage_directory(subfolder) as directory:
+        fd = open_private_file(directory, stored_name, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as stored_file:
+            data = stored_file.read(settings.MAX_UPLOAD_BYTES + 1)
     if len(data) > settings.MAX_UPLOAD_BYTES or hashlib.sha256(data).hexdigest() != expected_sha256:
         raise IntegrityFailure(stored_name)
     return data
 
 
 def delete_stored(subfolder, stored_name):
-    """Delete a stored file (used when a material/submission is deleted or replaced)."""
+    """Delete only an owned regular file in the verified private directory."""
     if not STORED_NAME_PATTERN.fullmatch(stored_name):
         return
-    folder = private_folder(subfolder)
-    if folder.is_symlink():
-        raise ValueError("Refusing to delete from a symlinked storage folder.")
-    (folder / stored_name).unlink(missing_ok=True)
+    if subfolder not in FINAL_STORAGE_FOLDERS:
+        raise ValueError("Unknown private storage destination")
+    try:
+        with storage_directory(subfolder) as directory:
+            unlink_file(directory, stored_name)
+    except FileNotFoundError:
+        pass

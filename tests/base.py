@@ -63,7 +63,7 @@ class SecureLearnTestCase(TestCase):
 
     def setUp(self):
         cache.clear()                          # API throttle counters live in the cache
-        (TEST_STORAGE / "tmp").mkdir(parents=True, exist_ok=True)
+        (TEST_STORAGE / "tmp").mkdir(mode=0o700, exist_ok=True)
         with self.settings(PRIVATE_STORAGE_ROOT=TEST_STORAGE):
             self.material = Material.objects.create(course=self.css404, title="Lecture 3",
                                                     uploaded_by=self.sara,

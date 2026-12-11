@@ -62,7 +62,7 @@ class FileConsistencyTests(SubmissionFixtures, TransactionTestCase):
     def test_failed_promotion_preserves_original_file(self):
         self.seed_submission()
         client = self.client_for(self.student, raise_request_exception=False)
-        with patch("security.files.os.replace", side_effect=PermissionError("Fixture rename failure")):
+        with patch("security.files.os.link", side_effect=PermissionError("Fixture link failure")):
             response = self.submit(client, "replacement.pdf")
         self.assertEqual(response.status_code, 500)
         self.assert_one_submission_file("original.pdf")
@@ -176,6 +176,7 @@ class FileConsistencyTests(SubmissionFixtures, TransactionTestCase):
         orphan = self.root / "materials" / store_upload(pdf_upload("orphan.pdf"), "materials")["stored_name"]
         recent = self.root / "materials" / store_upload(pdf_upload("recent.pdf"), "materials")["stored_name"]
         stale = self.root / "tmp" / "tmpold_fixture.part"
+        stale.touch(mode=0o600)
         stale.write_bytes(b"fictional staging residue")
         link = self.root / "tmp" / "tmplink_fixture.part"
         link.symlink_to(referenced)
@@ -187,6 +188,7 @@ class FileConsistencyTests(SubmissionFixtures, TransactionTestCase):
         call_command("reconcile_private_files", stdout=output)
         self.assertIn("1 missing referenced files", output.getvalue())
         self.assertIn("Dry run", output.getvalue())
+        self.assertIn("Skipped 1 unsafe storage entries", output.getvalue())
         self.assertNotIn(orphan.name, output.getvalue())
         self.assertTrue(orphan.exists() and stale.exists())
         with private_storage_lock():

@@ -13,6 +13,7 @@ from accounts.decorators import deny, role_required
 from accounts.models import User
 from courses.models import Course
 from security.events import log_event
+from security.private_storage import UnsafeStorage, logger as storage_logger
 from security.files import (
     FileRejected, IntegrityFailure, delete_files_on_commit, file_write, private_storage_lock,
     read_verified, staged_upload,
@@ -208,6 +209,10 @@ def submit(request, assignment_id):
                         setattr(current, field, value)
                     current.save(update_fields=[*stored, "submitted_at"])
                     delete_files_on_commit([("submissions", old_name)])
+    except UnsafeStorage as error:
+        storage_logger.error("Private submission upload refused: %s", error)
+        messages.error(request, "Private upload storage is unavailable.")
+        return redirect("assignments:detail", assignment_id=assignment.id)
     except FileRejected as error:
         event = "malware_detected" if error.malware else "upload_rejected"
         log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
@@ -242,7 +247,9 @@ def submission_download(request, submission_id):
         log_event(request, "integrity_failed", f"submission {submission_id} hash mismatch")
         messages.error(request, "This file failed an integrity check and cannot be downloaded.")
         return redirect("assignments:detail", assignment_id=submission.assignment_id)
-    except FileNotFoundError:
+    except (FileNotFoundError, UnsafeStorage) as error:
+        if isinstance(error, UnsafeStorage):
+            storage_logger.error("Private download refused: %s", error)
         messages.error(request, "The file is not available.")
         return redirect("assignments:detail", assignment_id=submission.assignment_id)
     log_event(request, "file_downloaded", f"submission {submission_id}")

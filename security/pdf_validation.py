@@ -29,12 +29,12 @@ class PdfResult(IntEnum):
     UNAVAILABLE = 13
 
 
-def inspect_pdf(path):
+def inspect_pdf(path, *, pass_fds=()):
     try:
         result = subprocess.run(
             [sys.executable, "-IB", str(Path(__file__).resolve()), os.path.abspath(path)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={}, timeout=WORKER_TIMEOUT_SECONDS, check=False,
+            env={}, pass_fds=pass_fds, timeout=WORKER_TIMEOUT_SECONDS, check=False,
         )
     except subprocess.TimeoutExpired:
         # subprocess.run kills and reaps the timed-out child before raising.

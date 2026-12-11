@@ -32,7 +32,7 @@ class SubmissionFixtures:
         self.addCleanup(storage.cleanup)
         self.root = Path(storage.name)
         temporary = self.root / "tmp"
-        temporary.mkdir()
+        temporary.mkdir(mode=0o700)
         storage_settings = override_settings(
             PRIVATE_STORAGE_ROOT=self.root, FILE_UPLOAD_TEMP_DIR=temporary, SECURE_SSL_REDIRECT=False,
         )

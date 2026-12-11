@@ -37,5 +37,14 @@ jobs:
         run: semgrep scan --config security/semgrep_rules.yml --error --metrics off .
       - name: SCA - pip-audit
         run: pip-audit -r requirements.txt --require-hashes
+      - name: Provision private storage for Django
+        shell: bash
+        run: |
+          umask 077
+          storage_root="$(mktemp -d "${RUNNER_TEMP}/securelearn-private.XXXXXXXX")"
+          mkdir -m 700 "$storage_root/tmp"
+          printf 'PRIVATE_STORAGE_ROOT=%s\n' "$storage_root" >> "$GITHUB_ENV"
+      - name: Django system checks
+        run: python manage.py check
       - name: Security test suite (includes the C exercise)
         run: python manage.py test tests -v 2

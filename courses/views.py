@@ -23,6 +23,7 @@ from assignments.writes import (
     assignments_for_update, lock_managed_course, materials_for_update, submissions_for_update,
 )
 from security.events import log_event
+from security.private_storage import UnsafeStorage, logger as storage_logger
 from security.files import (
     FileRejected, IntegrityFailure, delete_files_on_commit, file_write, private_storage_lock,
     read_verified, staged_upload,
@@ -138,7 +139,9 @@ def material_download(request, material_id):
         log_event(request, "integrity_failed", f"material {material_id} hash mismatch")
         messages.error(request, "This file failed an integrity check and cannot be downloaded.")
         return redirect("courses:course_detail", course_id=material.course_id)
-    except FileNotFoundError:
+    except (FileNotFoundError, UnsafeStorage) as error:
+        if isinstance(error, UnsafeStorage):
+            storage_logger.error("Private download refused: %s", error)
         messages.error(request, "The file is not available.")
         return redirect("courses:course_detail", course_id=material.course_id)
     log_event(request, "file_downloaded", f"material {material_id}")
@@ -238,6 +241,9 @@ def material_upload(request, course_id):
                     stored = staged.promote()
                     Material.objects.create(course=course, title=form.cleaned_data["title"],
                                             uploaded_by=actor, **stored)
+        except UnsafeStorage as error:
+            storage_logger.error("Private material upload refused: %s", error)
+            form.add_error("file", "Private upload storage is unavailable.")
         except FileRejected as error:
             event = "malware_detected" if error.malware else "upload_rejected"
             log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")

@@ -186,9 +186,11 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024 # bigger uploads are spooled to a 
 # --------------------------------------------------------------------------
 # Outside STATIC/MEDIA URLs: nothing here can be reached by URL, only through our download views.
 PRIVATE_STORAGE_ROOT = Path(os.environ.get("PRIVATE_STORAGE_ROOT", BASE_DIR / "private_storage"))
-PRIVATE_STORAGE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 FILE_UPLOAD_TEMP_DIR = PRIVATE_STORAGE_ROOT / "tmp"
-FILE_UPLOAD_TEMP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+FILE_UPLOAD_HANDLERS = [
+    "django.core.files.uploadhandler.MemoryFileUploadHandler",
+    "security.upload_handlers.PrivateTemporaryUploadHandler",
+]
 FILE_UPLOAD_PERMISSIONS = 0o600
 FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o700
 

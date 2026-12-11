@@ -1,0 +1,31 @@
+# Member 3 commit register
+
+This register records the local changes between project baseline `930a6ec161ac2b7dbf205c2d03ee22246945236e` and review snapshot `c42e9067836ce16f1d22d539ce7316ff73a0a520`. Subjects are the exact Git commit descriptions. Finding mappings were reconciled against the [security-testing traceability matrix](../security-testing/before-after-and-commits.md).
+
+## Remediation commits
+
+| Exact commit hash | Commit description | Findings |
+|---|---|---|
+| `782e8baa0f763cb0a132620ad8860d51db5aaa6e` | Fix numeric query validation for pagination and enrollment filters | M3-09 |
+| `0037e023846f55a63f983628cc18b503606347db` | Align name, email, and course search validation | M3-10 |
+| `a6d30f4fb9837ac17f93c4d417d0be83a54e1de0` | Persist only changed profile fields | M3-01 |
+| `953560395562eb62c553174336fbede4415c8f6d` | Enforce case-insensitive account identity uniqueness | M3-08 |
+| `982a3375bd46093ee88a3ff4fa3003e8dd5148f6` | Enforce enrollment capacity and harden CSV imports | M3-04, M3-11 |
+| `c584d82f43dcf47f606c2cf8e1baf2f942bc924f` | Ensure submission, grading, and private file consistency | M3-02, M3-03, M3-05 |
+| `f81f7607c9ecbdbb0e17589cc2c0078df232f2ac` | Harden image and PDF upload content validation | M3-07 |
+| `ee2f57b0ceb7ac1bc54fb79ecbd47811571eee1d` | Harden private storage and file lifecycle safety | M3-14 |
+| `4f1b5b47822c1c29d2fea1fdf33759f37cd04d9a` | Enforce consistent private file access policies | M3-15 |
+| `576f7d671ab2580edb654ae11545b500142ceebf` | Separate demo and production malware scanning | M3-06 |
+| `e13b9aefcf86a08b368fa4c6ff5dcd67f80fc47a` | Enforce request and upload size boundaries | M3-12 |
+| `515c8c4e8e2576f560c6ce647c3e0087566aef1f` | Bound dashboard queries and resource consumption | M3-13 |
+| `615c39e439a0d35a40c94f55546fd45d3a3d36a9` | Harden security logging and audit resource handling | M3-16 |
+
+`M3-17` has no Member 3 remediation commit. It remains pending Member 2 verification.
+
+## Completed documentation commits
+
+| Exact commit hash | Commit description | Deliverable |
+|---|---|---|
+| `fe6ecba8a9e52a95f81e7d2860e51a25efbb0fd3` | Document database schema and Chen entity relationship diagram | [Database schema and Chen ERD](../database/README.md) |
+| `aee200a3f2c7330472a7b95d0101e141ea6de0d7` | Document Member 3 secure programming implementation | [Technical report sections](../technical-report/README.md) |
+| `c42e9067836ce16f1d22d539ce7316ff73a0a520` | Document security testing and verified regression evidence | [Security testing report and evidence](../security-testing/README.md) |

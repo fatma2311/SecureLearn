@@ -1,0 +1,3 @@
+COUNT 2
+STU1234:Seven byte id:70
+STU12345:Eight byte id:70

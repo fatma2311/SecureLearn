@@ -11,6 +11,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from django.utils.csp import CSP
 
+from config.secure_logging import gunicorn_log_config, json_file_handler
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load variables from SecureLearn/.env into os.environ (the .env file is never committed to Git).
@@ -245,25 +247,28 @@ TIME_ZONE = "Africa/Cairo"
 USE_I18N = True
 USE_TZ = True
 
-# Password-reset e-mails are printed to the console (no real mail server in this project).
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Deliver local password resets to the private demo outbox, outside application logs.
+EMAIL_BACKEND = "accounts.mail.PrivateOutboxBackend"
 DEFAULT_FROM_EMAIL = "no-reply@securelearn.local"
 
 # --------------------------------------------------------------------------
-# Logging: full error details go to logs/ on the server, never to the user (L3)
+# Metadata-only operational logging. External logrotate manages retention.
 # --------------------------------------------------------------------------
-LOG_DIR = BASE_DIR / "logs"
+LOG_DIR = Path(os.environ.get("SECURELEARN_LOG_DIR", BASE_DIR / "logs"))
 LOG_DIR.mkdir(mode=0o700, exist_ok=True)
+_gunicorn_logs = gunicorn_log_config(LOG_DIR)
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
-    "handlers": {
-        "file": {"class": "logging.FileHandler", "filename": LOG_DIR / "app.log", "formatter": "plain"},
-        "console": {"class": "logging.StreamHandler", "formatter": "plain", "level": "ERROR"},
-    },
+    "formatters": {"json": {"()": "config.secure_logging.SecurityJSONFormatter"}},
+    "filters": {"operational": {"()": "config.secure_logging.OperationalLogFilter"}},
+    "handlers": {"file": json_file_handler(LOG_DIR / "app.log"), **_gunicorn_logs["handlers"]},
+    "root": {"handlers": ["file"], "level": "WARNING"},
     "loggers": {
+        **_gunicorn_logs["loggers"],
+        "django": {"handlers": ["file"], "level": "WARNING", "propagate": False},
         "django.request": {"handlers": ["file"], "level": "ERROR", "propagate": False},
-        "securelearn": {"handlers": ["file", "console"], "level": "INFO", "propagate": False},
+        "django.server": {"handlers": ["file"], "level": "INFO", "propagate": False},
+        "securelearn": {"handlers": ["file"], "level": "INFO", "propagate": False},
     },
 }

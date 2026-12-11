@@ -199,6 +199,37 @@ Use Gunicorn.
     spool usage, and latency with the official database before increasing concurrency.
     Coordinate worker counts and proxy admission limits with Member 1.
 
+3.4 Logging and retention
+
+    Application and Gunicorn logs are newline-delimited JSON. They contain event
+    metadata, operational source, status, or timing, and exclude raw request and
+    exception text, access-log URLs, headers, credentials, and reset links.
+    The database remains the restricted audit record, including the verified actor,
+    client IP, sanitized route, and vetted details. Unknown submitted login names
+    are keyed identifiers so lockout can count them without storing the input.
+
+    Store logs in a service-owned directory with mode 0700 (SECURELEARN_LOG_DIR,
+    default logs/). Export this variable in the service environment before Gunicorn
+    starts. Install deploy/securelearn.logrotate with paths and ownership
+    adjusted to the deployment. Run logrotate on a schedule that meets the disk
+    budget. The example checks daily and at 10 MiB when invoked and retains seven
+    rotations. Rename and create new mode-0600 files; the handlers reopen on the
+    next record. Restrict access to active and rotated logs. Set a separate retention
+    policy for database audit rows and preserve at least the configured login-lockout
+    window. Monitor storage and log_sink_failed or persisted=false records.
+
+    Each worker logs the first 20 oversized-request and first 20 rate-limit event
+    rows per minute, with a suppression count when the next window receives an event.
+    Gunicorn access records for 413 and 429 have a separate equivalent budget.
+    Login and MFA failures are unsampled because lockout depends on those records.
+    Enforce additional request budgets at the proxy across workers and instances.
+
+    Local password-reset messages go to PRIVATE_STORAGE_ROOT/mail-outbox as private
+    .eml files. Read them as the service account and clear expired messages separately.
+    Keep that outbox outside log collection. Coordinate CI, proxy and logrotate with
+    Member 1, and authentication auditing, retention and production mail delivery
+    with Member 4. Production mail delivery must use an approved non-console backend.
+
 ---------------------------------------------------------------------------
 4. TESTS AND SECURITY TOOLS
 ---------------------------------------------------------------------------

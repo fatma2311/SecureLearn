@@ -139,7 +139,7 @@ def grade_submission(request, submission_id):
         except PermissionDenied as error:
             deny(request, str(error))
         if saved:
-            log_event(request, "grade_saved", f"submission {submission_id} grade={graded.grade}")
+            log_event(request, "grade_saved", f"submission {submission_id} graded")
             messages.success(request, "Grade saved.")
             return redirect("assignments:detail", assignment_id=submission.assignment_id)
         log_event(request, "invalid_input", "grade form rejected")
@@ -217,7 +217,7 @@ def submit(request, assignment_id):
         return redirect("assignments:detail", assignment_id=assignment.id)
     except FileRejected as error:
         event = "malware_detected" if error.malware else "upload_rejected"
-        log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
+        log_event(request, event, "malware detected" if error.malware else "upload validation rejected")
         messages.error(request, str(error))
         return redirect("assignments:detail", assignment_id=assignment.id)
     except PermissionDenied as error:
@@ -231,7 +231,7 @@ def submit(request, assignment_id):
             raise
         messages.error(request, "Your submission changed during the upload. Reload and try again.")
         return redirect("assignments:detail", assignment_id=assignment_id)
-    log_event(request, "file_uploaded", f"submission for assignment {assignment.id}: {stored['stored_name']}")
+    log_event(request, "file_uploaded", f"submission for assignment {assignment.id}")
     messages.success(request, "Your work was submitted.")
     return redirect("assignments:detail", assignment_id=assignment.id)
 

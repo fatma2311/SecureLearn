@@ -28,7 +28,7 @@ def role_required(*allowed_roles):
         @login_required
         def wrapper(request, *args, **kwargs):
             if request.user.role not in allowed_roles:
-                deny(request, f"role '{request.user.role}' tried {request.path[:100]}")
+                deny(request, "role not allowed")
             return view_function(request, *args, **kwargs)
         return wrapper
     return decorator

@@ -16,7 +16,7 @@ logger = logging.getLogger("security.files")
 STORED_NAME_PATTERN = re.compile(r"[0-9a-f]{32}\.(pdf|png|jpg|jpeg)")
 STAGED_NAME_PATTERN = re.compile(r"tmp[a-z0-9_]+\.part")
 FINAL_STORAGE_FOLDERS = ("materials", "submissions")
-STORAGE_FOLDERS = ("tmp", *FINAL_STORAGE_FOLDERS)
+STORAGE_FOLDERS = ("tmp", "mail-outbox", *FINAL_STORAGE_FOLDERS)
 _locked_root = ContextVar("private_storage_locked_root", default=None)
 
 _REQUIRED_DIR_FD = (os.open, os.mkdir, os.stat, os.unlink, os.link)

@@ -11,7 +11,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from security.events import get_client_ip
+from security.events import get_client_ip, login_audit_username
 from security.models import SecurityEvent
 
 FAILURE_TYPES = ["login_failed", "mfa_failed"]
@@ -22,7 +22,7 @@ def is_locked_out(request, username):
     ip = get_client_ip(request)
     recent = SecurityEvent.objects.filter(event_type__in=FAILURE_TYPES, created_at__gte=since, ip_address=ip)
 
-    failures_for_user = recent.filter(username__iexact=username).count()
+    failures_for_user = recent.filter(username__iexact=login_audit_username(request, username)).count()
     failures_for_ip = recent.count()
     return (failures_for_user >= settings.LOGIN_FAILURE_LIMIT
             or failures_for_ip >= settings.LOGIN_IP_FAILURE_LIMIT)

@@ -266,12 +266,12 @@ def material_upload(request, course_id):
             form.add_error("file", "Private upload storage is unavailable.")
         except FileRejected as error:
             event = "malware_detected" if error.malware else "upload_rejected"
-            log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
+            log_event(request, event, "malware detected" if error.malware else "upload validation rejected")
             form.add_error("file", str(error))
         except PermissionDenied as error:
             deny(request, str(error))
         else:
-            log_event(request, "file_uploaded", f"material for {course.code}: {stored['stored_name']}")
+            log_event(request, "file_uploaded", f"material for course {course.pk}")
             messages.success(request, "Material uploaded.")
             return redirect("courses:course_detail", course_id=course.id)
     return render(request, "instructor/material_form.html", {"form": form, "course": course})

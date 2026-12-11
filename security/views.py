@@ -90,11 +90,11 @@ def user_action(request, user_id, action):
         target.is_active = True
         target.save(update_fields=["is_active"])
         log_event(request, "account_approved" if action == "approve" else "account_status_changed",
-                  f"{target.username} activated")
+                  f"account {target.pk} activated")
     elif action == "deactivate":
         target.is_active = False
         target.save(update_fields=["is_active"])
-        log_event(request, "account_status_changed", f"{target.username} deactivated")
+        log_event(request, "account_status_changed", f"account {target.pk} deactivated")
     elif action == "role":
         form = RoleForm(request.POST)
         if not form.is_valid():
@@ -103,13 +103,13 @@ def user_action(request, user_id, action):
         old_role = target.role
         target.role = form.cleaned_data["role"]
         target.save(update_fields=["role"])
-        log_event(request, "role_changed", f"{target.username}: {old_role} -> {target.role}")
+        log_event(request, "role_changed", f"account {target.pk}: {old_role} -> {target.role}")
     elif action == "reset_mfa":
         target.mfa_enabled = False
         target.mfa_secret_encrypted = ""
         target.mfa_last_counter = 0
         target.save(update_fields=["mfa_enabled", "mfa_secret_encrypted", "mfa_last_counter"])
-        log_event(request, "mfa_reset", f"MFA reset for {target.username}")
+        log_event(request, "mfa_reset", f"MFA reset for account {target.pk}")
     else:
         messages.error(request, "Unknown action.")
         return redirect("security:users")
@@ -148,7 +148,7 @@ def enrollment_list(request):
 @role_required(ADMIN)
 def enrollment_remove(request, enrollment_id):
     enrollment = get_object_or_404(Enrollment.objects.select_related("student", "course"), pk=enrollment_id)
-    detail = f"removed {enrollment.student.username} from {enrollment.course.code}"
+    detail = f"removed student {enrollment.student_id} from course {enrollment.course_id}"
     try:
         deleted = remove_enrollment(enrollment.course_id, enrollment.student_id, enrollment_id=enrollment_id)
     except Course.DoesNotExist as error:
@@ -171,12 +171,12 @@ def bulk_enroll(request):
         pairs = parse_enrollment_csv(form.cleaned_data["file"])
         created, duplicates = add_enrollments(pairs)
     except CSVRejected as error:
-        log_event(request, "invalid_input", f"bulk enroll CSV rejected: {error}")
+        log_event(request, "invalid_input", "bulk enrollment CSV rejected")
         for message in error.errors[:10]:
             messages.error(request, message)
         return redirect("security:enrollments")
     except EnrollmentRejected as error:
-        log_event(request, "invalid_input", f"bulk enrollment rejected: {error}")
+        log_event(request, "invalid_input", "bulk enrollment rejected")
         messages.error(request, str(error))
         return redirect("security:enrollments")
     log_event(request, "bulk_enroll", f"{created} enrollments from {len(pairs)} rows")
@@ -216,14 +216,13 @@ def error_404(request, exception=None):
 
 
 def error_500(request):
-    # No details here: the full traceback is written to logs/app.log by Django's logger.
     return render(request, "errors/error.html", {"code": 500, "message": "Something went wrong on our side."},
                   status=500)
 
 
 def csrf_failure(request, reason=""):
     """Called by Django when the CSRF token is missing or wrong (Lecture 8)."""
-    log_event(request, "csrf_failed", reason[:200])
+    log_event(request, "csrf_failed", "CSRF validation failed")
     return render(request, "errors/error.html",
                   {"code": 403, "message": "The form expired or came from another site. Please reload and try again."},
                   status=403)

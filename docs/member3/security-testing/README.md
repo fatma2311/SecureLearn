@@ -2,7 +2,7 @@
 
 Current implementation snapshot `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` on `member-3-validation-files`. The package covers Lectures 3, 4, and 7 and related PostgreSQL, scanner, and audit controls.
 
-The latest isolated application run passed **191 Django methods in 101.035 seconds**, comprising 32 baseline methods and 159 added regressions. Three standalone C methods were excluded. The 179-pass historical run, the 22 targeted Phase A passes, and the 49 focused Phase B passes remain separate evidence. No manual application scenario or historical vulnerability reproduction was performed. M3-17 awaits Member 2. Actual Semgrep execution, hosted CI, and production enforcement remain unverified. [Cumulative results and checks](evidence/phase-b-verification.txt)
+The latest isolated application run passed **191 Django methods in 101.035 seconds**, comprising 32 baseline methods and 159 added regressions. Three standalone C methods were excluded. The 179-pass historical run, the 22 targeted Phase A passes, and the 49 focused Phase B passes remain separate evidence. No manual application scenario or historical vulnerability reproduction was performed. M3-17 awaits Member 2. The three configured security scan commands passed locally at `71b6650`. The supplemental Bandit run reported seven manually reviewed low-severity entries. Hosted CI and production enforcement remain unverified. [Scan evidence](evidence/local-security-scans.txt) [Cumulative results and checks](evidence/phase-b-verification.txt)
 
 | Deliverable | Intended use |
 |---|---|

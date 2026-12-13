@@ -8,7 +8,7 @@
 | Storage and recovery rehearsal | Member 1 with Member 3. Verify owner and permissions, descriptor and hard-link support, same-filesystem staging, shared locking semantics, and coordinated backup and restore. Start with a reconciliation dry run. Confirm file integrity and permitted downloads on a disposable restore. |
 | Account migration and audit integration | Member 4 with Members 1 and 3. Verify target collation, duplicate preflight and deployment window, migration ordering, concurrent writers and key rotation, lockout retention, and production mail. Review account-side stale write risk and access policy assumptions after integration. |
 | C exercise M3-17 | Member 2. Review EOF versus read-error handling and exact field-count validation, then verify the corrected educational build in isolation and preserve the intentionally vulnerable teaching variant. No application suite result closes M3-17. |
-| Independent assurance | Record any separately approved advisory assessment and deployed security testing in the consolidated report with scope, date, commit, and retained outputs. No online advisory scan, penetration test, or production capacity measurement was run during this task. |
+| Independent assurance | Record any separately approved advisory assessment and deployed security testing in the consolidated report with scope, date, commit, and retained outputs. The local advisory check and static results are recorded separately. No penetration test or production capacity measurement was run. [Local scan evidence](evidence/local-security-scans.txt) |
 
 ## Submission package
 

@@ -104,8 +104,11 @@ class FileAccessPolicyTests(SecureLearnTestCase):
         )
         for existing_url, missing_url, view_module in cases:
             with self.subTest(view_module=view_module), patch(f"{view_module}.read_verified") as read:
-                denied = self.client.get(existing_url)
-                missing = self.client.get(missing_url)
+                # Django computes Expires from the current time for each response.
+                with patch("django.utils.cache.time") as cache_clock:
+                    cache_clock.time.return_value = 1_700_000_000
+                    denied = self.client.get(existing_url)
+                    missing = self.client.get(missing_url)
                 self.assertEqual(denied.status_code, 404)
                 self.assertEqual(missing.status_code, 404)
                 self.assertTemplateUsed(denied, "errors/error.html")

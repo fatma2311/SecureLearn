@@ -25,14 +25,28 @@ def load_keys():
     Parse "2:BASE64KEY,1:BASE64KEY" into {2: key_bytes, 1: key_bytes}.
     Returns (current_version, keys). The first key in the list is the current one.
     """
+    return _parse_keys(settings.FIELD_ENCRYPTION_KEYS)
+
+
+def validate_deployment_keys(config):
+    """Validate the deployed key list without changing runtime key loading."""
+    if not isinstance(config, str):
+        raise ValueError("Configure a versioned encryption key list.")
+    _parse_keys(config, strict=True)
+
+
+def _parse_keys(config, *, strict=False):
     keys = {}
     current_version = None
-    for item in settings.FIELD_ENCRYPTION_KEYS.split(","):
+    for item in config.split(","):
         version_text, key_b64 = item.strip().split(":", 1)
         version = int(version_text)
-        key = base64.urlsafe_b64decode(key_b64)
+        key = (base64.b64decode(key_b64, altchars=b"-_", validate=True) if strict
+               else base64.urlsafe_b64decode(key_b64))
         if len(key) != 32:
             raise ValueError("Each encryption key must be 32 bytes (AES-256).")
+        if strict and (version in keys or not any(key)):
+            raise ValueError("Key versions must be unique and placeholder keys are forbidden.")
         keys[version] = key
         if current_version is None:
             current_version = version

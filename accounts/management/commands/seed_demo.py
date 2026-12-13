@@ -1,37 +1,83 @@
 """
-python manage.py seed_demo
+python manage.py seed_demo --confirm-disposable-demo
 Creates the FICTIONAL demonstration data listed in README.txt. All names, IDs and phone numbers
 are invented (the assignment forbids real personal data).
 
 Demo files are passed through the same store_upload() checks as real uploads, so the
 seeded data is stored exactly like user data (random names, private folder, SHA-256).
 """
+import json
+import logging
+import os
+import secrets
+from contextlib import ExitStack
 from datetime import timedelta
+from pathlib import Path
+
+import pyotp
+from django.conf import settings
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from accounts.models import User
 from assignments.models import Assignment, Submission
 from courses.models import Course, Enrollment, Material
-from security.files import private_storage_lock, store_upload
+from security.files import file_write, staged_upload
+from security.private_storage import (
+    open_private_file, private_storage_lock, storage_directory, unlink_file,
+)
 
-DEMO_PASSWORD = "SecureLearn#2026"
+logger = logging.getLogger(__name__)
 
-# (username, first, last, role, fictional national ID, fictional phone, fixed demo MFA secret)
+# Username, name, role, fictional identity fields, and whether to enable MFA.
 DEMO_USERS = [
-    ("admin.demo", "Hana", "Fathy", User.ROLE_ADMIN, "29001010100011", "+201000000001",
-     "BVV3UQHCAEQD6UFRGY5YMVDRN22W45O2"),
-    ("dr.sara", "Sara", "Nabil", User.ROLE_INSTRUCTOR, "28505050100022", "+201000000002",
-     "YUTEOSQHRMJYKRUD2WIF6GMOSQOS2LKE"),
-    ("dr.omar", "Omar", "Saleh", User.ROLE_INSTRUCTOR, "28212120100033", "+201000000003",
-     "YVXRLWKNLMXSHFNTKPK2WQG3G76W2I2Q"),
-    ("student.mona", "Mona", "Adel", User.ROLE_STUDENT, "30303030100044", "+201000000004", ""),
-    ("student.karim", "Karim", "Hassan", User.ROLE_STUDENT, "30404040100055", "+201000000005", ""),
-    ("student.layla", "Layla", "Mostafa", User.ROLE_STUDENT, "30505050100066", "", ""),
+    ("admin.demo", "Hana", "Fathy", User.ROLE_ADMIN, "29001010100011", "+201000000001", True),
+    ("dr.sara", "Sara", "Nabil", User.ROLE_INSTRUCTOR, "28505050100022", "+201000000002", True),
+    ("dr.omar", "Omar", "Saleh", User.ROLE_INSTRUCTOR, "28212120100033", "+201000000003", True),
+    ("student.mona", "Mona", "Adel", User.ROLE_STUDENT, "30303030100044", "+201000000004", False),
+    ("student.karim", "Karim", "Hassan", User.ROLE_STUDENT, "30404040100055", "+201000000005", False),
+    ("student.layla", "Layla", "Mostafa", User.ROLE_STUDENT, "30505050100066", "", False),
 ]
+
+DEMO_CREDENTIALS_FILE = "credentials.json"
+
+
+class DemoSeedFiles:
+    """Keep staged files open through the database commit or rollback."""
+
+    def __init__(self, stack):
+        self.stack = stack
+        self.uploads = []
+        self.credential_directory = None
+        self.credential_identity = None
+
+    def write_credentials(self, credentials):
+        directory = self.stack.enter_context(storage_directory("demo-credentials", create=True))
+        try:
+            fd = open_private_file(directory, DEMO_CREDENTIALS_FILE, os.O_WRONLY | os.O_EXCL, create=True)
+        except FileExistsError:
+            raise CommandError("The private demo credential file already exists. Use a fresh demo storage root.") from None
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            self.credential_directory = directory
+            self.credential_identity = os.fstat(output.fileno())
+            json.dump(credentials, output, indent=2)
+            output.write("\n")
+
+    def promote_upload(self, upload, section):
+        staged = self.stack.enter_context(staged_upload(upload, section))
+        self.uploads.append(staged)
+        return staged.promote()
+
+    def discard_promoted(self):
+        for upload in reversed(self.uploads):
+            upload.discard_promoted()
+        if self.credential_identity is not None:
+            try:
+                unlink_file(self.credential_directory, DEMO_CREDENTIALS_FILE, expected=self.credential_identity)
+            except OSError:
+                logger.warning("Demo credential file cleanup failed. Inspect the protected file locally.")
 
 
 def demo_pdf(text):
@@ -61,29 +107,66 @@ def demo_pdf(text):
 class Command(BaseCommand):
     help = "Create fictional demo accounts, courses, materials, assignments and a graded submission."
 
-    @private_storage_lock()
-    @transaction.atomic(durable=True)
-    def handle(self, *args, **options):
-        if User.objects.filter(username="admin.demo").exists():
-            self.stdout.write("Demo data already exists - nothing to do.")
-            return
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--confirm-disposable-demo", action="store_true",
+            help="Confirm that the database and private storage are dedicated disposable demo resources.",
+        )
 
+    def execute(self, *args, **options):
+        # BaseCommand runs system checks before handle(), including private storage checks.
+        if not settings.DEMO_TOOLS_ENABLED or settings.MALWARE_SCAN_MODE != "demo":
+            raise CommandError("Demo seeding requires enabled demo tools and demo scanner mode.")
+        if not options["confirm_disposable_demo"]:
+            raise CommandError("Confirm disposable demo resources with --confirm-disposable-demo.")
+        root = Path(settings.PRIVATE_STORAGE_ROOT)
+        if not root.is_absolute() or ".." in root.parts or root.is_relative_to(settings.BASE_DIR):
+            raise CommandError("Use an absolute demo private storage root outside the source checkout.")
+        return super().execute(*args, **options)
+
+    def handle(self, *args, **options):
+        with private_storage_lock(), ExitStack() as stack:
+            files = DemoSeedFiles(stack)
+            with file_write(staged=files):
+                if User.objects.filter(username="admin.demo").exists():
+                    self.stdout.write("Demo data already exists - nothing to do.")
+                    return
+                credentials = self._generate_credentials()
+                files.write_credentials(credentials)
+                self._seed(credentials, files)
+
+        self.stdout.write(self.style.SUCCESS(
+            "Demo data created. Read demo-credentials/credentials.json under PRIVATE_STORAGE_ROOT as the service account."
+        ))
+
+    @staticmethod
+    def _generate_credentials():
+        credentials = {}
+        for username, _, _, _, _, _, enable_mfa in DEMO_USERS:
+            entry = {"password": secrets.token_urlsafe(32)}
+            if enable_mfa:
+                entry["mfa_seed"] = pyotp.random_base32()
+            credentials[username] = entry
+        credentials["pending.instructor"] = {"password": secrets.token_urlsafe(32)}
+        return credentials
+
+    def _seed(self, credentials, files):
         users = {}
-        for username, first, last, role, national_id, phone, mfa_secret in DEMO_USERS:
+        for username, first, last, role, national_id, phone, enable_mfa in DEMO_USERS:
             user = User(username=username, first_name=first, last_name=last, role=role,
                         email=f"{username}@securelearn.local")
-            user.set_password(DEMO_PASSWORD)
+            user.set_password(credentials[username]["password"])
             user.set_national_id(national_id)
             user.set_phone(phone)
-            if mfa_secret:
-                user.set_mfa_secret(mfa_secret)
+            if enable_mfa:
+                user.set_mfa_secret(credentials[username]["mfa_seed"])
                 user.mfa_enabled = True
             user.save()
             users[username] = user
 
         pending = User(username="pending.instructor", first_name="Tarek", last_name="Ibrahim",
                        role=User.ROLE_INSTRUCTOR, email="pending.instructor@securelearn.local", is_active=False)
-        pending.set_password(DEMO_PASSWORD)
+        pending.set_password(credentials["pending.instructor"]["password"])
         pending.set_national_id("28808080100077")
         pending.save()
 
@@ -105,7 +188,7 @@ class Command(BaseCommand):
                                         (css301, "Lecture 1 - Relational Model", "db_lecture1.pdf")]:
             upload = SimpleUploadedFile(filename, demo_pdf(title), content_type="application/pdf")
             Material.objects.create(course=course, title=title, uploaded_by=course.instructor,
-                                    **store_upload(upload, "materials"))
+                                    **files.promote_upload(upload, "materials"))
 
         now = timezone.now()
         lab = Assignment.objects.create(course=css404, title="Input Validation Lab", max_points=50,
@@ -124,7 +207,4 @@ class Command(BaseCommand):
         Submission.objects.create(assignment=lab, student=users["student.mona"], grade=45,
                                   feedback="Good allow lists. Add a byte-length check for names.",
                                   graded_by=users["dr.sara"], graded_at=now,
-                                  **store_upload(upload, "submissions"))
-
-        self.stdout.write(self.style.SUCCESS(
-            f"Demo data created. All demo passwords: {DEMO_PASSWORD} (fictional, see README.txt)."))
+                                  **files.promote_upload(upload, "submissions"))

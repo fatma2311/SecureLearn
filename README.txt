@@ -14,20 +14,23 @@ Django 6.1.4, Google Chrome / Firefox.
 ---------------------------------------------------------------------------
 1. DEMONSTRATION ACCOUNTS (fictional)
 ---------------------------------------------------------------------------
-Password for every account:  SecureLearn#2026
+Generate the demo accounts only on a disposable installation as described in section 2.6.
+The command generates a separate password for each account and a separate TOTP seed for
+each MFA-enabled account. Read the private credential file locally as the service account.
 
-  Username            Role           MFA (TOTP)   MFA setup key (type into an authenticator app)
-  admin.demo          Administrator  required     BVV3UQHCAEQD6UFRGY5YMVDRN22W45O2
-  dr.sara             Instructor     required     YUTEOSQHRMJYKRUD2WIF6GMOSQOS2LKE
-  dr.omar             Instructor     required     YVXRLWKNLMXSHFNTKPK2WQG3G76W2I2Q
-  student.mona        Student        off          -
-  student.karim       Student        off          -
-  student.layla       Student        off          -
-  pending.instructor  Instructor     -            (inactive: waits for admin approval)
+  Username            Role                MFA
+  admin.demo          Administrator       enabled
+  dr.sara             Instructor          enabled
+  dr.omar             Instructor          enabled
+  student.mona        Student             off
+  student.karim       Student             off
+  student.layla       Student             off
+  pending.instructor  Inactive instructor off
 
-MFA codes: add the setup key to Google/Microsoft Authenticator ("enter a setup key", time based),
-or on the demo machine run:   python manage.py demo_totp dr.sara
-(demo_totp only works when DEMO_TOOLS_ENABLED=True in .env)
+Use the generated TOTP seeds in a local authenticator. For a controlled demonstration,
+the optional demo_totp command still requires DEMO_TOOLS_ENABLED=True. Keep its output
+out of logs, screenshots, and evidence. Keep older seeded databases isolated or retire
+them through the team's approved procedure.
 
 Demo data: CSS404 Secure Programming and CSS301 Database Systems (dr.sara), MTH201 Discrete
 Mathematics (dr.omar, only 2 seats); 3 PDF materials; 4 assignments; student.mona has a graded
@@ -152,13 +155,17 @@ least-privilege features of Lecture 7.
     on duplicates. Exactly empty emails remain outside the unique email index.
       python manage.py migrate
       python manage.py collectstatic --noinput
-    For classroom demonstrations, use a fresh, separate disposable database and empty
-    private storage. Confirm demo scanning in that configuration before running:
-      python manage.py seed_demo
-    The command creates fictional rows and validates the demo files through the upload
-    pipeline. It skips initialization if the demo administrator exists. Keep its console
-    output private. After an interrupted seed, check file reconciliation before retrying
-    (section 3.5). See docs/member3/database/sample-data.md.
+    For classroom demonstrations, use a fresh, separate disposable database and a
+    service-owned private storage root outside the source checkout. Set
+    MALWARE_SCAN_MODE=demo and DEMO_TOOLS_ENABLED=True. After verifying both targets:
+      python manage.py seed_demo --confirm-disposable-demo
+    The command publishes only the protected credential-file location to the console.
+    Read demo-credentials/credentials.json under PRIVATE_STORAGE_ROOT as the service
+    account. The directory is mode 0700 and the file is mode 0600. Keep the file out
+    of backups for submission, logs, Git, screenshots, and evidence. Remove it after
+    the local demonstration or after transferring credentials to approved private storage.
+    An existing demo administrator causes a no-op. After an interrupted seed, verify
+    the database and private storage before retrying. See docs/member3/database/sample-data.md.
 
 2.7 HTTPS certificate for localhost (self-signed; local development only)
     mkdir -p certs
@@ -176,6 +183,12 @@ least-privilege features of Lecture 7.
 ---------------------------------------------------------------------------
     As the Django service account, run the required pre-start check and resolve any errors:
       python manage.py check
+    A production startup must also require a successful deployment pre-start check:
+      python manage.py check --deploy
+    Stop on a nonzero result. This check rejects unsafe demo settings, known signing
+    and database password placeholders, and malformed or placeholder encryption keys.
+    Gunicorn does not invoke this check automatically. Coordinate enforcement in the
+    production launcher with Member 1 and key settings with Member 4.
 
     gunicorn -c gunicorn.conf.py config.wsgi
     Open https://localhost:8443/ after verifying the local certificate. Gunicorn binds
@@ -433,6 +446,10 @@ Useful management commands:
     follow the application's concurrency protocol. Review filesystem behavior and rehearse
     restoration on the intended host. Production capacity and integrated behavior require
     verification on that deployment.
+
+    Pending team approval: permit documented synthetic credentials only in isolated,
+    disposable tests and CI. Prohibit their reuse in seeded demos or production. Existing
+    history retains older fixtures. A tip change does not remove those copies.
 
 ---------------------------------------------------------------------------
 6. PROJECT STRUCTURE

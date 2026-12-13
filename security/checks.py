@@ -1,7 +1,9 @@
 import os
 
+from django.conf import settings
 from django.core.checks import Error, Tags, register
 
+from security.crypto import validate_deployment_keys
 from security.malware import ScannerUnavailable, check_scanner
 from security.private_storage import (
     STORAGE_FOLDERS, UnsafeStorage, is_private_file, open_configured_root, storage_directory,
@@ -41,3 +43,28 @@ def malware_scanner_check(app_configs, **kwargs):
     except (OSError, ScannerUnavailable) as error:
         return [Error(str(error), id="security.E002")]
     return []
+
+
+def _unsafe_deployment_secret(value):
+    if not isinstance(value, str) or not value.strip():
+        return True
+    value = value.strip().lower()
+    return value == "change-me" or value.startswith(("ci-only", "django-insecure-"))
+
+
+@register(Tags.security, deploy=True)
+def production_configuration_check(app_configs, **kwargs):
+    """Enforce the production profile when the operator invokes check --deploy."""
+    errors = []
+    if settings.DEMO_TOOLS_ENABLED or settings.MALWARE_SCAN_MODE != "production":
+        errors.append(Error("Disable demo tools and configure production malware scanning.", id="security.E003"))
+    if _unsafe_deployment_secret(settings.SECRET_KEY):
+        errors.append(Error("Configure a non-placeholder Django signing key.", id="security.E004"))
+    if _unsafe_deployment_secret(settings.DATABASES["default"].get("PASSWORD")):
+        errors.append(Error("Configure a non-placeholder production database password.", id="security.E005"))
+    try:
+        validate_deployment_keys(settings.FIELD_ENCRYPTION_KEYS)
+    except ValueError:
+        errors.append(Error("Configure valid, distinct versioned field encryption keys without placeholders.",
+                            id="security.E006"))
+    return errors

@@ -2,7 +2,7 @@
 
 ## Execution scope
 
-The run used the committed application and regression tests at `aee200a3`. Verification combined validator and parser tests, Django request tests using fictional accounts, database assertions, bounded PostgreSQL contention, and controlled fault injection. Existing tests supplied inputs and assertions. Test results establish observed behavior for those fixtures and the tested configuration. They do not certify unrestricted inputs, arbitrary writer behavior, production capacity, or hosted deployment security.
+The historical run used the application and tests at `aee200a3`. The cumulative run used the Phase B changes subsequently committed as `28eef1d`. Verification combined validator and parser tests, Django request tests using fictional accounts, database assertions, bounded PostgreSQL contention, and controlled fault injection. Existing tests supplied inputs and assertions. Test results establish observed behavior for those fixtures and the tested configuration. They do not certify unrestricted inputs, arbitrary writer behavior, production capacity, or hosted deployment security.
 
 | Component | Verified configuration |
 |---|---|
@@ -11,19 +11,22 @@ The run used the committed application and regression tests at `aee200a3`. Verif
 | Isolation | The connection database and explicit Django test target were set to the same isolated name. A preflight asserted the live database name, role privileges, and no pending migrations. The test runner reused the target with `keepdb`, and routed the maintenance-cursor existence check through that same database. |
 | Files and logs | Disposable private root and spool with mode `0700`; temporary fixture files and logs used disposable directories. A process-local signing key and versioned encryption key were generated and excluded from evidence. |
 | Scanner | Local ClamAV 1.5.4 with the repository’s benign EICAR-only demo signatures. The suite also exercises the built-in demo path and uses fixtures or mocks for production policy and scanner failures. |
-| Test selection | Django discovery found 182 methods. The local launcher excluded precisely the three methods in `CExerciseTests`, asserted that 179 remained, and executed the application suite with verbosity 2, no parallel workers, and `keepdb`. |
+| Test selection | The historical launch selected 179 of 182 methods. The cumulative launch discovered 194, excluded the three `CExerciseTests` methods, and passed the remaining 191 under `manage.py`, serial execution, `keepdb`, and umask `077`. |
 | Concurrency and failures | Independent PostgreSQL connections with bounded waits, plus controlled scanner, parser, storage, and database failure scenarios. Migrations reverse and reapply on the isolated target in the migration regression class. |
 
-The disposable wrapper’s initial launch used an invalid key-version prefix and a `077` umask that masked a deliberately permissive test fixture. That attempt failed during setup and fixture verification. The complete run used a numeric key version and a `022` process umask with explicitly protected disposable directories. The application code and test assertions were unchanged. [Execution notes and evidence](evidence/README.md)
+The historical disposable wrapper’s initial launch used an invalid key-version prefix and a `077` umask that masked a deliberately permissive test fixture. That attempt failed during setup and fixture verification. The complete run used a numeric key version and a `022` process umask with explicitly protected disposable directories. The application code and test assertions were unchanged. [Execution notes and evidence](evidence/README.md)
 
 ## Results and interpretation
 
 | Check | Observed result |
 |---|---|
-| Django application suite | 179 passes in 84.654 seconds; no skips, failures, or errors. [Sanitized transcript](evidence/django-application-tests.txt) |
+| Cumulative Django application suite | 191 passes in 101.035 seconds, comprising 32 baseline tests and 159 added methods. [Cumulative record](evidence/phase-b-verification.txt) |
+| Prior local runs | 179 historical passes, 22 Phase A targeted passes, and 49 Phase B focused passes. [Evidence index](evidence/README.md) |
 | Django system checks | No issues reported in the isolated configuration. This checks local demo scanner settings. [Check transcript](evidence/checks.txt) |
 | Migration checks | No model changes detected by `makemigrations --check --dry-run`. No unapplied migrations on the verified target before or after the suite. [Check transcript](evidence/checks.txt) |
 | Dependency consistency | `pip check` reported no broken requirements. All 17 applicable lock pins matched installed versions. No package was installed. This is an offline consistency check. [Check transcript](evidence/checks.txt) |
 | Whitespace | Tracked and staged Git checks and explicit checks of the new report and evidence files are recorded in the package. [Check transcript](evidence/checks.txt) |
 
 The initial baseline and current method counts were independently enumerated from the repository. The historical observations in the report are attributed to commit messages or differencing of committed source. Historical vulnerable revisions were neither booted nor exercised. The current run does not supply a historical runtime transcript, a new online advisory scan, hosted CI evidence, or evidence from a production environment. [Historical evidence distinctions](before-after-and-commits.md)
+
+Phase A kept the deployment umask restrictive by setting the deliberately readable fixture's mode explicitly. Phase B exercised denied seeding, protected credential delivery, known rollback and ambiguous commit behavior, and deployment check errors with fixtures. Cumulative Django system checks, migration consistency checks, and offline checks of all 17 lock pins passed. The documentation synchronization reuses the verified run. [Cumulative evidence](evidence/phase-b-verification.txt)

@@ -1,6 +1,6 @@
 # Security test case matrix
 
-These are grouped **automated verification scenarios** keyed to existing application tests, plus one pending Member 2 verification case. They are separate from method counts and no manual executions are recorded here. Before status is sourced in the [historical traceability matrix](before-after-and-commits.md). Observations use the [sanitized transcript](evidence/django-application-tests.txt).
+The original groups and the Phase B supplement are **automated verification scenarios** keyed to existing application tests, plus one pending Member 2 verification case. They are separate from method counts and no manual executions are recorded here. Before status is sourced in the [historical traceability matrix](before-after-and-commits.md). Observations use the [sanitized transcript](evidence/django-application-tests.txt).
 
 Among the 17 locally verified groups, nine cover Lecture 3, seven cover Lecture 4 application controls, and nine cover Lecture 7. Some groups cover multiple lectures. The pending C coordination case is outside those counts.
 
@@ -219,3 +219,15 @@ Among the 17 locally verified groups, nine cover Lecture 3, seven cover Lecture 
 - **Observed result and status** — Unavailable. Pending Member 2 verification.
 - **Before/after and evidence** — Open issues identified by [source review](../../../c_exercise/parser_secure.c). No Member 3 remediation commit or after transcript.
 - **Limitations** — No executable result in this application run. Pending Member 2 verification.
+
+## M3-ST-18
+
+**Demo isolation gate.** Attempt seeding with each denied opt-in combination, missing operator confirmation, or a checkout-local storage root. Expect refusal before database access and storage operations. Both focused and cumulative runs passed the checks for no command system-check or storage-lock calls and no private root created by a rejected invocation. [Phase B inventory](regression-inventory.md#phase-b-regression-supplement) · [Execution evidence](evidence/phase-b-verification.txt)
+
+## M3-ST-19
+
+**Generated credentials and protected delivery.** Use a disposable PostgreSQL database and a private storage root outside the checkout. Expect unique generated credentials, existing password hashing and MFA behavior, an exclusive owner-only bundle outside ordinary download and reconciliation, and safe rollback. Local tests passed these checks, including preservation after uncertain commit. Generated credentials are excluded from evidence. [Phase B inventory](regression-inventory.md#phase-b-regression-supplement)
+
+## M3-ST-20
+
+**Production configuration pre-start validation.** Invoke the deployment check with unsafe demo settings, placeholders, and invalid encryption configuration. Expect a failure without value disclosure. Use a valid rotation list to confirm that previously encrypted material still decrypts. All local Phase B assertions passed. Actual production startup enforcement remains unverified. [Phase B inventory](regression-inventory.md#phase-b-regression-supplement)

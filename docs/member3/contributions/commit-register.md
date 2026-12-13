@@ -1,6 +1,6 @@
 # Member 3 commit register
 
-This register records the local changes between project baseline `930a6ec161ac2b7dbf205c2d03ee22246945236e` and review snapshot `c42e9067836ce16f1d22d539ce7316ff73a0a520`. Subjects are the exact Git commit descriptions. Finding mappings were reconciled against the [security-testing traceability matrix](../security-testing/before-after-and-commits.md).
+This register records the local changes between project baseline `930a6ec161ac2b7dbf205c2d03ee22246945236e` and review snapshot `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4`. Subjects are the exact Git commit descriptions. Finding mappings were reconciled against the [security-testing traceability matrix](../security-testing/before-after-and-commits.md).
 
 ## Remediation commits
 
@@ -22,10 +22,21 @@ This register records the local changes between project baseline `930a6ec161ac2b
 
 `M3-17` has no Member 3 remediation commit. It remains pending Member 2 verification.
 
-## Completed documentation commits
+## Original database, technical report, and evidence commits
 
 | Exact commit hash | Commit description | Deliverable |
 |---|---|---|
 | `fe6ecba8a9e52a95f81e7d2860e51a25efbb0fd3` | Document database schema and Chen entity relationship diagram | [Database schema and Chen ERD](../database/README.md) |
 | `aee200a3f2c7330472a7b95d0101e141ea6de0d7` | Document Member 3 secure programming implementation | [Technical report sections](../technical-report/README.md) |
 | `c42e9067836ce16f1d22d539ce7316ff73a0a520` | Document security testing and verified regression evidence | [Security testing report and evidence](../security-testing/README.md) |
+
+## Follow-up commits
+
+| Exact commit hash | Commit description | Scope |
+|---|---|---|
+| `35c4c752537b5c283e51373fd934a1eb33d9339c` | Document Member 3 individual contributions and integration handoff | Contribution record and handoff |
+| `17914850eedee906d73039502f4c49b8d39b203a` | Update setup instructions and Member 3 integration guidance | README setup and integration guidance |
+| `b6145a78e1c072b450bc884d4159eab0c9534563` | Correct CI compatibility for database locks and storage tests | Phase A — database lock composition and umask-independent permissions fixture |
+| `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` | Isolate demo seeding and validate production configuration | Phase B — demo isolation, protected credential handoff, and production deployment checks |
+
+The branch contains 20 commits beyond the project baseline. Phase A and Phase B are follow-ups to the original 17-finding review. [Verification evidence](../security-testing/evidence/README.md)

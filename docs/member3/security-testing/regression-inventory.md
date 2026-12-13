@@ -1,6 +1,6 @@
 # Automated regression inventory
 
-Django application methods observed in the local run at `aee200a3`. Each row is one automated test method. Scenario references identify coverage groups. Some baseline tests preserve controls beyond the 17 findings. “Baseline” means the method identifier exists at `930a6ec`. The separate C class was excluded. Transcript line numbers refer to the [sanitized test transcript](evidence/django-application-tests.txt).
+The first 179 methods below are indexed to the historical local run at `aee200a3`. The Phase B supplement identifies the 12 added methods in the cumulative run at `28eef1d`. Together they account for all 191 passed methods, including 32 baseline cases and 159 additional cases. Each row is one automated test method. Scenario references identify coverage groups. Some baseline tests preserve controls beyond the 17 findings. “Baseline” means the method identifier exists at `930a6ec`. The separate C class was excluded. Transcript line numbers refer to the [sanitized test transcript](evidence/django-application-tests.txt).
 
 ## `tests/test_concurrent_profile_updates.py`
 
@@ -341,3 +341,22 @@ Implementation references — [security/validators.py](../../../security/validat
 | [`TextValidatorTests.test_email_validates_the_normalized_value`](../../../tests/test_text_validation_consistency.py#L42) | [M3-ST-10](test-cases.md#m3-st-10) | Additional | 187 |
 | [`TextValidatorTests.test_name_normalization_and_multilingual_marks`](../../../tests/test_text_validation_consistency.py#L28) | [M3-ST-10](test-cases.md#m3-st-10) | Additional | 188 |
 | [`TextValidatorTests.test_reject_unattached_marks_and_invalid_separators`](../../../tests/test_text_validation_consistency.py#L37) | [M3-ST-10](test-cases.md#m3-st-10) | Additional | 189 |
+
+## Phase B regression supplement
+
+The line numbers in this table resolve against the cumulative section of the [Phase B record](evidence/phase-b-verification.txt).
+
+| Automated method | Case | Origin | Cumulative evidence line |
+|---|---|---|---:|
+| [`DemoGateTests.test_denied_settings_and_confirmation_leave_database_and_storage_untouched`](../../../tests/test_demo_isolation.py#L31) | [M3-ST-18](test-cases.md#m3-st-18) | Additional | 200 |
+| [`DemoGateTests.test_checkout_storage_is_rejected_before_checks_or_locking`](../../../tests/test_demo_isolation.py#L53) | [M3-ST-18](test-cases.md#m3-st-18) | Additional | 199 |
+| [`DemoSeedTests.test_generated_credentials_are_unique_and_use_existing_storage_contracts`](../../../tests/test_demo_isolation.py#L79) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 204 |
+| [`DemoSeedTests.test_seeded_admin_uses_normal_login_and_mfa`](../../../tests/test_demo_isolation.py#L102) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 206 |
+| [`DemoSeedTests.test_bundle_permissions_and_exclusion_from_downloads_and_reconciliation`](../../../tests/test_demo_isolation.py#L113) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 201 |
+| [`DemoSeedTests.test_repeat_seed_keeps_existing_accounts_and_bundle`](../../../tests/test_demo_isolation.py#L124) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 205 |
+| [`DemoSeedTests.test_existing_bundle_blocks_seed_without_overwrite`](../../../tests/test_demo_isolation.py#L132) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 203 |
+| [`DemoSeedTests.test_confirmed_rollback_removes_bundle_and_promoted_demo_files`](../../../tests/test_demo_isolation.py#L142) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 202 |
+| [`DemoSeedTests.test_uncertain_commit_retains_bundle_and_referenced_files`](../../../tests/test_demo_isolation.py#L155) | [M3-ST-19](test-cases.md#m3-st-19) | Additional | 207 |
+| [`DeploymentConfigurationTests.test_deploy_command_fails_on_demo_configuration_without_leaking_values`](../../../tests/test_demo_isolation.py#L174) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 208 |
+| [`DeploymentConfigurationTests.test_deployment_rejects_malformed_duplicate_and_placeholder_encryption_keys`](../../../tests/test_demo_isolation.py#L187) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 209 |
+| [`DeploymentConfigurationTests.test_valid_deployment_rotation_list_preserves_existing_ciphertext`](../../../tests/test_demo_isolation.py#L197) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 210 |

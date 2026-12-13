@@ -23,3 +23,7 @@
 The source README references a separate `02_Database/` package. Its ERD and SQL files were unavailable in the source checkout. This staging set was derived from the implemented schema. It includes no application rows, live identifiers, key material, credentials, grants, or role definitions. The test suite was not rerun for documentation generation.
 
 Member 4’s outstanding migration, collation, account lifecycle, and key management coordination is recorded in the [runbook](operations.md#member-4-coordination).
+
+## Consistency with the current implementation
+
+Through `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4`, the only change to migration source after the schema export is the Phase A composition of the existing PostgreSQL lock statement. Model declarations, migration operations, and the represented schema are unchanged. Phase B adds no database table or field. The protected demo credential bundle is filesystem-only and does not introduce an ERD entity. The schema-only export, ERD, and catalog provenance above remain the original artifacts. [Phase A evidence](../security-testing/evidence/phase-a-verification.txt) · [Phase B migration checks](../security-testing/evidence/phase-b-verification.txt)

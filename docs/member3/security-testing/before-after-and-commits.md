@@ -25,3 +25,12 @@
 ## Commit checkpoints
 
 The available commit-message checkpoints are 40 application tests (`782e8ba`), 53 (`0037e02`), 65 (`a6d30f4`), 75 (`9535603`), 97 (`982a337`), and 115 (`c584d82`). `c584d82` records five PostgreSQL contention tests and rollback/cleanup fault injection. These are historical summaries. The fresh 179-method transcript belongs to `aee200a3`. Documentation commits `fe6ecba` and `aee200a3` record the database/ERD and technical report respectively. [Evidence index](evidence/README.md)
+
+## Post-audit implementation follow-ups
+
+| Phase and commit | Prior behavior | Locally verified result |
+|---|---|---|
+| A · `b6145a7` | Formatted lock calls matched the Semgrep rule by source inspection. A restrictive launcher umask masked the intended permissions fixture. | Quoted identifier composition preserves both lock modes. The corrected fixture passes under `manage.py`. All 22 targeted tests passed. [Phase A record](evidence/phase-a-verification.txt) |
+| B · `28eef1d` | The seed command had no demo gate and used fixed credentials. Production validation did not review demo settings or encryption configuration. | Explicit demo confirmation, generated and protected credential delivery, rollback handling, and deploy-only validation. All 49 focused and 191 cumulative tests passed. [Phase B record](evidence/phase-b-verification.txt) |
+
+These follow-ups do not change the original finding count. Actual Semgrep execution, hosted CI, and production launcher enforcement remain unverified.

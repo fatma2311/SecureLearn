@@ -26,8 +26,15 @@
 
 ## Regression verification summary
 
-The previously confirmed branch result was **179 passing Django application tests** using the isolated `test_securelearn_member3` PostgreSQL database and disposable private storage. The report independently reconciled the source inventory. The baseline contains 32 application test methods, and the review snapshot contains 179, an increase of 147. Three standalone C exercise test methods exist at both revisions in `CExerciseTests`; they are outside the application count. Source enumeration confirms inventory. Execution results are taken from the confirmed branch result and earlier commit records. [Shared fixture setup](../../../tests/base.py) · [C exercise test class](../../../tests/test_l4_memory_safety.py)
+The cumulative run at Phase B passed **191 Django application methods** on the isolated PostgreSQL database and disposable storage. This comprises 32 baseline methods and 159 added regressions. The earlier 179-pass run and 22 Phase A targeted outcomes remain historical evidence. The standalone C methods were excluded. [Cumulative record](../security-testing/evidence/phase-b-verification.txt)
 
 - **Persistent evidence.** Commits `782e8ba` through `c584d82` contain recorded before/after observations and intermediate application totals of 40, 53, 65, 75, 97, and 115. The two concurrency commits each record five PostgreSQL contention tests. Their suites use separate connections and bounded coordination, and cover both orderings where the outcome changes. The migration tests exercise roll-forward, failure on duplicates, rollback, and preservation of accounts. [Enrollment concurrency](../../../tests/test_enrollment_capacity.py) · [Submission concurrency](../../../tests/test_submission_concurrency.py) · [Identity migration tests](../../../tests/test_identity_uniqueness_migration.py)
 - **Defensive checks.** The suite covers authorization and CSRF, error responses, Unicode and byte limits, exact boundary acceptance, file parsing and benign antivirus detection, fault injection, and security event behavior. The prior verification included Django checks and migration dry-run checks. This documentation task verified references and source consistency and performed Markdown whitespace checks. It did not execute the Django suite.
 - **Evidence limitations.** The accessible Git tree has regression sources and commit records. A standalone original audit report, raw final test transcript, screenshots, production resource measurements, and integrated CI results were not available for inclusion. Production scanner health, deployment settings, cross-member behavior, and M3-17 require their own evidence before making broader claims.
+
+## Follow-up traceability
+
+| Phase | Commit | Change and local evidence |
+|---|---|---|
+| A | `b6145a7` | Composed trusted PostgreSQL identifiers with the existing lock modes and made the deliberately readable fixture independent of process umask. [Targeted verification](../security-testing/evidence/phase-a-verification.txt) |
+| B | `28eef1d` | Gated demo seed access, generated unique credentials with a protected handoff, and checked unsafe production configuration at deployment pre-start. [Focused and cumulative verification](../security-testing/evidence/phase-b-verification.txt) |

@@ -13,6 +13,10 @@
 ## Submission package
 
 1. Use the [test case matrix](test-cases.md) for scenario summaries in `04_Security_Testing_Report.pdf`. Retain stable `M3-ST-*` identifiers and refer to the [regression inventory](regression-inventory.md) for individual automated methods.
-2. Include the [before/after traceability](before-after-and-commits.md), record the scope of the 179-method run, and preserve the distinction between Git-recorded observations, source comparisons, and newly captured outcomes.
+2. Include the [before/after traceability](before-after-and-commits.md), record the scope of the 191-method cumulative run and the preserved 179-method historical run, and preserve the distinction between Git-recorded observations, source comparisons, and newly captured outcomes.
 3. Copy the sanitized [evidence set](evidence/README.md) into the Member 3 portion of `07_Security_Testing_Evidence` with its checksums. Do not attach the raw temporary logs, database contents, deployment secrets, or file fixtures.
 4. Add integrated and hosted results only after the checks run against the named candidate. Leave M3-17 pending until Member 2 provides verification. Member 3 owns the application controls and this evidence package. Shared authentication, infrastructure, and native exercise ownership stay with the listed members.
+
+## Phase A and Phase B handoff
+
+Members 1, 2, and 4 share the outstanding verification and release responsibilities recorded in the [coordination handoff](../contributions/integration-handoff.md). Keep the 22 Phase A targeted outcomes, 49 Phase B focused outcomes, and 191 cumulative outcomes separate in the consolidated evidence. The proposed fixture policy awaits team approval. Public release remains **NO-GO**, and M3-17 remains pending Member 2.

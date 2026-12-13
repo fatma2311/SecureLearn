@@ -361,8 +361,8 @@ os.environ.update(
     DJANGO_SECRET_KEY=secrets.token_urlsafe(64),
     FIELD_ENCRYPTION_KEYS="1:" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
 )
-# The permissions regression creates a deliberately readable file inside a private directory.
-os.umask(0o022)
+# Phase A sets the intended fixture mode explicitly and preserves the restrictive umask.
+os.umask(0o077)
 import django
 from django.conf import settings
 
@@ -394,9 +394,10 @@ PY
     The explicit TEST.NAME and keepdb reuse the pre-created test target. Django may use
     its normal maintenance connection to check that the database exists. The explicit
     class label includes the Lecture 4 application tests and excludes the three
-    standalone C tests. The retained Member 3 run recorded 179 passes on an existing
-    isolated setup. See docs/member3/security-testing/methodology.md and
-    docs/member3/security-testing/evidence/django-application-tests.txt. Keep new output
+    standalone C tests. The latest retained run recorded 191 application passes
+    (32 baseline and 159 added regressions) on an existing isolated setup.
+    See docs/member3/security-testing/methodology.md and
+    docs/member3/security-testing/evidence/phase-b-verification.txt. Keep new output
     separate from that evidence. Review and remove disposable files when no longer needed.
 
 4.2 Standalone C exercise and security tools
@@ -436,8 +437,9 @@ Useful management commands:
     Fresh installation, hosted CI, and production verification remain pending. Reconcile
     the final source packaging path, Python version, and compatible wheel availability.
     In hosted CI, preserve the private storage provisioning step before Django checks and
-    verify the full-suite launcher's umask for the private-permissions regression. The
-    local 179-method run excluded the C exercise. M3-17 awaits Member 2 verification.
+    verify the configured Semgrep and hosted workflow results. Phase A corrected the
+    private-permissions fixture under umask 077. The local 191-method run excluded
+    the C exercise. M3-17 awaits Member 2 verification.
 
     Agree on proxy framing, TLS, spool and worker budgets, official signatures, and
     logrotate paths and scheduling. With Member 4, verify the identity migration window

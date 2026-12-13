@@ -1,8 +1,8 @@
 # SecureLearn Member 3 security testing report
 
-Verification snapshot `aee200a3f2c7330472a7b95d0101e141ea6de0d7` on `member-3-validation-files`. The verification package covers Lecture 3 input validation and defensive programming, Lecture 4 application-level memory and resource safety, and Lecture 7 secure files and OS security. It includes related PostgreSQL transaction, integrity, scanner, and audit controls.
+Current implementation snapshot `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` on `member-3-validation-files`. The package covers Lectures 3, 4, and 7 and related PostgreSQL, scanner, and audit controls.
 
-The isolated application suite ran **179 methods in 84.654 seconds with 179 passes and no skips, failures, or errors**. This comprises 32 original application methods and 147 additional methods. The three standalone C methods found by discovery were excluded. The test case matrix groups executable assertions into review scenarios. The 179 methods are an automated count, and no manual application scenario or historical vulnerability reproduction was performed for this package. Sixteen remediation findings have current application evidence. M3-17 awaits Member 2 verification. Hosted CI remains unverified for this snapshot.
+The latest isolated application run passed **191 Django methods in 101.035 seconds**, comprising 32 baseline methods and 159 added regressions. Three standalone C methods were excluded. The 179-pass historical run, the 22 targeted Phase A passes, and the 49 focused Phase B passes remain separate evidence. No manual application scenario or historical vulnerability reproduction was performed. M3-17 awaits Member 2. Actual Semgrep execution, hosted CI, and production enforcement remain unverified. [Cumulative results and checks](evidence/phase-b-verification.txt)
 
 | Deliverable | Intended use |
 |---|---|

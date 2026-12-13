@@ -5,7 +5,7 @@
 | Participant | Member 3 |
 | Submission | `06_Group_Contributions.pdf` |
 | Reviewed branch | `member-3-validation-files` |
-| Source snapshot | `c42e9067836ce16f1d22d539ce7316ff73a0a520` |
+| Source snapshot | `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` |
 | Project baseline | `930a6ec161ac2b7dbf205c2d03ee22246945236e` |
 
 ## Assigned responsibilities
@@ -20,7 +20,7 @@
 
 ## Contribution summary for the group submission
 
-Member 3 strengthened the existing SecureLearn Django and PostgreSQL application in server-side validation, application-level resource protection, secure file handling, and database integrity. Thirteen remediation commits addressed sixteen of seventeen reviewed findings. The changes included consistent HTML/API validation, bounded CSV imports and uploads, transaction-safe enrollment and submission workflows, case-insensitive identity constraints, stronger content verification, and safer private storage and auditing. Member 3 added 147 regression test methods. The isolated application run at `aee200a3` passed all 179 methods, including the 32 baseline methods. Three documentation commits delivered the PostgreSQL schema and Chen ERD, technical report sections, and security-testing report and sanitized evidence. M3-17 remains pending Member 2 verification. Integration, hosted CI, and production verification remain open.
+Member 3 strengthened SecureLearn's server-side validation, resource protection, private file handling, and database integrity. Thirteen original remediation commits resolved sixteen of seventeen audit findings. Two later implementation commits corrected CI compatibility for lock statements and storage tests (Phase A) and added demo isolation and production deployment validation (Phase B). Local verification passed all 191 Django application methods, comprising 32 baseline methods and 159 additional regressions. The database and Chen ERD, technical report, security testing evidence, contribution record, and setup guidance are ready for handoff. M3-17 awaits Member 2 verification. Integrated CI and production verification remain pending.
 
 ## AI-assisted development disclosure
 

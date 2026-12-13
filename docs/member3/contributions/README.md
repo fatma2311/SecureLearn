@@ -5,7 +5,7 @@
 | Participant | Member 3 |
 | Submission | `06_Group_Contributions.pdf` |
 | Reviewed branch | `member-3-validation-files` |
-| Source snapshot | `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` |
+| Source snapshot | `b247b5bbb16d267a817ca27918545c5a9626310c` |
 | Project baseline | `930a6ec161ac2b7dbf205c2d03ee22246945236e` |
 
 ## Assigned responsibilities
@@ -20,7 +20,7 @@
 
 ## Contribution summary for the group submission
 
-Member 3 strengthened SecureLearn's server-side validation, resource protection, private file handling, and database integrity. Thirteen original remediation commits resolved sixteen of seventeen audit findings. Two later implementation commits corrected CI compatibility for lock statements and storage tests (Phase A) and added demo isolation and production deployment validation (Phase B). Local verification passed all 191 Django application methods, comprising 32 baseline methods and 159 additional regressions. The database and Chen ERD, technical report, security testing evidence, contribution record, and setup guidance are ready for handoff. M3-17 awaits Member 2 verification. Integrated CI and production verification remain pending.
+Member 3 strengthened server-side validation, resource protection, private file handling, and database integrity. Thirteen original remediation commits resolved 16 of 17 findings, followed by Phase A and Phase B. M3-18 added privacy-preserving national ID uniqueness. The verified 202-method suite contains 32 baseline methods and 170 added regressions. The browser work passed 24/25 cases, with the M3-19 direct-Gunicorn response-delivery failure documented for Member 1. Database schema documentation and the Chen ERD were updated. M3-17 awaits Member 2 verification. Member 4 owns account-key and migration integration. Hosted CI and reverse-proxy verification are pending. [Testing and evidence](../security-testing/README.md)
 
 ## AI-assisted development disclosure
 

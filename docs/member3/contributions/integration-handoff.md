@@ -2,7 +2,7 @@
 
 ## Completed on the Member 3 branch
 
-- Recorded 21 local commits, including 13 original remediation commits and the later Phase A and Phase B implementation commits. The [commit register](commit-register.md) maps those changes to findings and deliverables.
+- Recorded 23 local commits, including 13 original remediation commits, Phase A and Phase B, and the M3-18 implementation. The [commit register](commit-register.md) maps those changes to findings and deliverables.
 - Prepared the database schema and Chen ERD, technical report sections, and regression evidence for the consolidated submission. The [evidence index](../security-testing/evidence/README.md) identifies fresh local results and historical sources.
 - Updated the shared application configuration, workflow provisioning, and deployment guidance where the assigned controls required changes. The [deployment section](../technical-report/deployment-and-contributions.md) records the dependencies and limitations of those contributions.
 
@@ -10,9 +10,9 @@
 
 | Collaborators | Outstanding integration work |
 |---|---|
-| Member 1 with Member 3 | Review middleware and shared settings, CI storage provisioning, ingress limits, Gunicorn, scanner and proxy capacity, and log rotation. Run hosted CI against the selected integration candidate and retain its result. Verify bulk enrollment and audit behavior after integration. |
+| Member 1 with Member 3 | Review middleware and shared settings, CI storage provisioning, ingress limits, Gunicorn, scanner and proxy capacity, and log rotation. Run hosted CI and verify browser-visible 413 delivery through the intended reverse proxy. Test oversized streaming and Expect requests, bounded spooling, and no upstream acceptance. Verify bulk enrollment and audit behavior after integration. |
 | Member 2 with Member 3 | Verify `M3-17` in the corrected C exercise, including EOF versus read error and strict record field counting. Preserve the educational variant. Align any shared test and ingress guidance with the application’s file and CSV limits. Member 3’s Django result excludes the C exercise. |
-| Member 4 with Members 1 and 3 | Confirm account migration order and target collation, duplicate preflight and the account-write window, authentication-related write behavior, encryption-key rotation, audit retention and production mail. |
+| Member 4 with Members 1 and 3 | Confirm accounts migration ordering through M3-18, target collation, authorized duplicate preflight remediation, account-write freeze, and blind-index key provisioning, rekey and recovery. Coordinate authentication writes, AES rotation, audit retention and production mail. |
 | Deployment owner with Member 3 | Validate official signature provisioning, production scanner and worker budgets, filesystem assumptions, and coordinated restore and reconciliation. |
 
 The [security-testing handoff](../security-testing/integration-and-handoff.md) details the required evidence for closing these items. The current record covers the local branch. The configured scans passed locally, with seven low-severity Bandit results reviewed separately. Merged integration, hosted CI, and production checks remain pending. No team approval is recorded.
@@ -31,7 +31,7 @@ Public publication remains **NO-GO**. The proposal permits documented synthetic 
 
 ## Independent submission package
 
-Deliver the Member 3 database materials, technical report, security testing report, evidence, and contribution record as a private submission for assessment. Keep the reviewed source commit `71b6650` in the handoff so repository-relative source references can be resolved against the supplied or referenced checkout. This package does not include integrated or production verification.
+Deliver the Member 3 database materials, technical report, security testing report, evidence, and contribution record as a private submission for assessment. Keep the reviewed implementation commit `b247b5b` in the handoff so repository-relative source references can be resolved against the supplied or referenced checkout. This package does not include integrated or production verification.
 
 | Submission area | Contents |
 |---|---|
@@ -42,3 +42,7 @@ Deliver the Member 3 database materials, technical report, security testing repo
 | `07_Security_Testing_Evidence` | Sanitized application and scanner records, evidence index, and SHA-256 manifest. [Evidence index](../security-testing/evidence/README.md) |
 
 Include the reviewed setup guidance from `README.txt`. Keep repository-relative references intact in the editable sources or resolve them against the named checkout when preparing the PDFs. Use an explicit allowlist during packaging. Exclude Git metadata, raw tool output, live database exports, local environment files, TLS material, private storage, generated demo credentials, caches, and virtual environments. The package is separate from a public release.
+
+### Browser evidence and release boundary
+
+The verified totals are 202 passing Django methods and 24/25 browser cases. All 12 disposable-state checks passed. M3-19 remains FAIL in the browser and requires Member 1's proxy verification. The previous ZIP remains the verified earlier private submission snapshot. The refreshed schema, report sources and consolidated private browser evidence are ready for review, with no ZIP regeneration or team approval claimed. [Browser scope](../security-testing/browser-acceptance.md)

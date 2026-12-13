@@ -252,7 +252,14 @@ Use Gunicorn.
     500 records. Django allows one multipart file and 200 fields and keeps non-file
     form data within its 1 MiB budget. Large uploads use the verified private spool.
 
-    With production settings, limit violations return HTTP 413.
+    Django generates HTTP 413 for a size-limit violation. With direct synchronous
+    Gunicorn (M3-19), a request above 11 MiB can still be streaming when Gunicorn
+    closes the connection after an early rejection. Chrome then reports
+    ERR_CONNECTION_ABORTED, including in a plaintext WSGI control. The application
+    still rejects the request before reading the body, and no upload is retained.
+    Keep the application limits in place. Member 1 must verify a browser-visible
+    HTTP 413 through the intended reverse proxy before deployment. See
+    docs/member3/security-testing/evidence/m3-19-diagnostic.txt.
     Send a valid decimal Content-Length for requests with a body. The WSGI application
     returns HTTP 411 for unnormalized chunked requests and HTTP 400 for malformed or
     conflicting framing. Bodyless requests can omit Content-Length.
@@ -424,10 +431,10 @@ PY
     The explicit TEST.NAME and keepdb reuse the pre-created test target. Django may use
     its normal maintenance connection to check that the database exists. The explicit
     class label includes the Lecture 4 application tests and excludes the three
-    standalone C tests. The latest retained run recorded 191 application passes
-    (32 baseline and 159 added regressions) on an existing isolated setup.
+    standalone C tests. The latest retained run recorded 202 application passes
+    (32 baseline and 170 added regressions) on an existing isolated setup.
     See docs/member3/security-testing/methodology.md and
-    docs/member3/security-testing/evidence/phase-b-verification.txt. Keep new output
+    docs/member3/security-testing/evidence/m3-18-verification.txt. Keep new output
     separate from that evidence. Review and remove disposable files when no longer needed.
 
 4.2 Standalone C exercise and security tools
@@ -468,14 +475,16 @@ Useful management commands:
     the final source packaging path, Python version, and compatible wheel availability.
     In hosted CI, preserve the private storage provisioning step before Django checks and
     verify the configured Semgrep and hosted workflow results. Phase A corrected the
-    private-permissions fixture under umask 077. The local 191-method run excluded
+    private-permissions fixture under umask 077. The local 202-method run excluded
     the C exercise. M3-17 awaits Member 2 verification.
 
-    Agree on proxy framing, TLS, spool and worker budgets, official signatures, and
-    logrotate paths and scheduling. With Member 4, verify the identity migration window
-    and collation, historical key retention guidance in .env.example, and production
-    mail settings. New database writers must
-    follow the application's concurrency protocol. Review filesystem behavior and rehearse
+    Verify route-specific proxy limits, framing, TLS, bounded spooling and deadlines,
+    then reproduce M3-19 with a streaming Chrome upload and an Expect: 100-continue
+    client. Require a final 413 at the edge and no upstream write or retained spool.
+    Coordinate official signatures, worker budgets, and logrotate scheduling.
+    With Member 4, verify the identity migration window, collation, historical AES
+    key retention, blind-index key recovery, and production mail settings. New
+    database writers must follow the application's concurrency protocol. Review filesystem behavior and rehearse
     restoration on the intended host. Production capacity and integrated behavior require
     verification on that deployment.
 

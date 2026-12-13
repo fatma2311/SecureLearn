@@ -34,3 +34,10 @@ The available commit-message checkpoints are 40 application tests (`782e8ba`), 5
 | B · `28eef1d` | The seed command had no demo gate and used fixed credentials. Production validation did not review demo settings or encryption configuration. | Explicit demo confirmation, generated and protected credential delivery, rollback handling, and deploy-only validation. All 49 focused and 191 cumulative tests passed. [Phase B record](evidence/phase-b-verification.txt) |
 
 These follow-ups do not change the original finding count. Subsequent local Semgrep at `71b6650` found no violations under the checked-in rules, including at the Phase A lock sites. Hosted CI and production launcher enforcement remain unverified. [Local scanner record](evidence/local-security-scans.txt)
+
+## M3-18 and M3-19 follow-up
+
+| Finding | Before / observed condition | Verified disposition |
+|---|---|---|
+| M3-18 | Distinct registrations could supply the same national ID. Randomized ciphertext prevented equality checks on the encrypted column. | `b247b5b` adds dedicated HMAC indexing, PostgreSQL uniqueness, key binding, and atomic aggregate preflight. Browser duplicate registration and automated concurrency and rotation tests passed. [Evidence](evidence/m3-18-verification.txt) |
+| M3-19 | Direct Gunicorn rejected an oversized multipart request but Chrome did not display its 413 response. | Confirmed transport behavior using Django and a minimal WSGI handler. The request was rejected, no upload remained, and L4-02 remains FAIL. No remediation commit. [Diagnostic](evidence/m3-19-diagnostic.txt) |

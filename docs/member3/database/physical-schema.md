@@ -1,6 +1,6 @@
 # Physical schema appendix
 
-The `public` schema contains seven application tables and eight Django infrastructure tables. This appendix lists every table, key relationship, and index. The data dictionary lists every column, and the schema-only export preserves the complete PostgreSQL DDL.
+The `public` schema contains seven domain tables, one application key-binding table, and eight Django infrastructure tables. This appendix lists every table, key relationship, and index. The data dictionary lists every column, and the schema-only export preserves the complete PostgreSQL DDL.
 
 ## Tables and foreign keys
 
@@ -8,6 +8,7 @@ All foreign keys are `DEFERRABLE INITIALLY DEFERRED` and have the PostgreSQL def
 
 | Table | Scope | Primary key | Foreign keys |
 |---|---|---|---|
+| `accounts_nationalidkeybinding` | Application singleton | `id` | — |
 | `accounts_user` | Application | `id` | — |
 | `accounts_user_groups` | Django | `id` | `user_id` → `accounts_user.id`, `group_id` → `auth_group.id` |
 | `accounts_user_user_permissions` | Django | `id` | `user_id` → `accounts_user.id`, `permission_id` → `auth_permission.id` |
@@ -31,6 +32,8 @@ All listed indexes are B-tree indexes. The column/expression and predicate are s
 | Table | Index | Unique | Key and predicate |
 |---|---|---|---|
 | `accounts_user` | `accounts_user_email_ci_uniq` | Yes | `(upper((email)::text)) WHERE (NOT ((email)::text = ''::text))` |
+| `accounts_nationalidkeybinding` | `accounts_nationalidkeybinding_pkey` | Yes | `(id)` |
+| `accounts_user` | `accounts_user_national_id_uniq` | Yes | `(national_id_blind_index)`; NULLs remain distinct |
 | `accounts_user` | `accounts_user_pkey` | Yes | `(id)` |
 | `accounts_user` | `accounts_user_username_6088629e_like` | No | `(username varchar_pattern_ops)` |
 | `accounts_user` | `accounts_user_username_ci_uniq` | Yes | `(upper((username)::text))` |

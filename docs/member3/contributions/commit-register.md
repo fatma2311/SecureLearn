@@ -1,6 +1,6 @@
 # Member 3 commit register
 
-This register records the local changes between project baseline `930a6ec161ac2b7dbf205c2d03ee22246945236e` and review snapshot `71b66504397ea8e1eb42e0d1350ab8a602d3df82`. Subjects are the exact Git commit descriptions. Finding mappings were reconciled against the [security-testing traceability matrix](../security-testing/before-after-and-commits.md).
+This register records the local changes between project baseline `930a6ec161ac2b7dbf205c2d03ee22246945236e` and review snapshot `b247b5bbb16d267a817ca27918545c5a9626310c`. Subjects are the exact Git commit descriptions. Finding mappings were reconciled against the [security-testing traceability matrix](../security-testing/before-after-and-commits.md).
 
 ## Remediation commits
 
@@ -39,5 +39,7 @@ This register records the local changes between project baseline `930a6ec161ac2b
 | `b6145a78e1c072b450bc884d4159eab0c9534563` | Correct CI compatibility for database locks and storage tests | Phase A — database lock composition and umask-independent permissions fixture |
 | `28eef1db1f1f933098c9344f9a18d84a4ad6a9c4` | Isolate demo seeding and validate production configuration | Phase B — demo isolation, protected credential handoff, and production deployment checks |
 | `71b66504397ea8e1eb42e0d1350ab8a602d3df82` | Finalize Member 3 documentation and integration handoff | Synchronized the technical report, results, contribution register, and handoff. |
+| `3bab7d0f5d8189cddb2e5d6dca0293e77f3cfdca` | Record Member 3 local security scans and acceptance review | Local scanner evidence and acceptance documentation |
+| `b247b5bbb16d267a817ca27918545c5a9626310c` | Enforce privacy-preserving national ID uniqueness | M3-18 — dedicated HMAC, PostgreSQL uniqueness, atomic migration and regressions |
 
-The branch contains 21 commits beyond the project baseline. Phase A and Phase B are follow-ups to the original 17-finding review. [Verification evidence](../security-testing/evidence/README.md)
+The branch contains 23 commits beyond the project baseline. Phase A and Phase B are follow-ups to the original 17-finding review. M3-19 has a diagnostic record and no remediation commit. [Verification evidence](../security-testing/evidence/README.md)

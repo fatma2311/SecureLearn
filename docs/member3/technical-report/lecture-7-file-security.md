@@ -44,3 +44,7 @@ The earlier file views applied inconsistent checks for course publication, curre
 ## Transactional file lifecycle (M3-03)
 
 An upload promoted before a failed database write can leave an orphan. Deleting an old file before commit can leave a surviving database reference without a file. SecureLearn validates and scans the staged upload ahead of the database transaction, promotes under the storage and write protocol, and defers retirement of old files until commit. Both successful persistence and failure behavior depend on the explicit transaction boundary described in the [database workflows](database-and-transactions.md#file-and-database-consistency-m3-03). Reconciliation provides a recovery path for files retained after ambiguous commits or failed cleanup.
+
+## Extended browser verification
+
+The browser run exercised fictional PDF and PNG acceptance, format mismatch and incomplete PDF rejection, material and submission access, rejection of a deliberately changed private file, and user-visible deletion and replacement. Browser downloads were checked against the fictional fixture bytes. Independent disposable-state checks accounted for current rows, stored files and residual upload spools. The browser run does not establish transaction guarantees under fault or contention. Those are covered by the retained application regressions. [Browser acceptance](../security-testing/browser-acceptance.md)

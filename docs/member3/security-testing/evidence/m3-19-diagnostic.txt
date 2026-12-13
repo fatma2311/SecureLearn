@@ -1,0 +1,27 @@
+M3-E10 — M3-19 oversized multipart response delivery
+Checkout: b247b5bbb16d267a817ca27918545c5a9626310c
+Verification target: isolated private PostgreSQL and disposable loopback port 8445 only.
+
+The retained browser evidence records L4-02 as FAIL. A single file over 10 MiB was blocked
+by the browser and its independent Django probe received HTTP 413. The separate multipart
+body above 11 MiB was rejected but Chrome reported net::ERR_CONNECTION_ABORTED.
+The direct TLS probe with Expect saw interim HTTP 100 and curl exit 55.
+
+Pass-through Gunicorn 27.0.1 instrumentation showed that Django left the declared
+oversized body unread, and Gunicorn wrote the 21-byte HTTP 413 response body. Streaming
+requests hit Gunicorn's 65,536-byte closing drain cap before EOF. Header-only requests
+received the expected 413 and text over both TLS and plaintext. With Expect, the
+header-only probes saw 100 followed by 413, confirming the interim response occurs
+before Django admission. Continued uploads also produced a transport send failure.
+
+A minimal WSGI handler returning the same 413 without invoking Django reproduced:
+| Transport | Chrome small fixture | Chrome oversized streaming fixture |
+| HTTPS     | HTTP 413 displayed   | ERR_CONNECTION_ABORTED; no final status exposed |
+| HTTP      | HTTP 413 displayed   | ERR_CONNECTION_ABORTED; no final status exposed |
+
+This isolates the problem to direct synchronous Gunicorn connection teardown during
+an in-flight upload. TLS is not required to reproduce it. The local browser test did
+not establish the behavior through the intended reverse proxy. The application still
+rejects early. All 12 disposable database and storage postconditions passed, with no
+accepted or residual rejected upload. No application fix or deployment change was made.
+The 8445 listener was stopped and the original and development listeners were preserved.

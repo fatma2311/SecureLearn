@@ -1,6 +1,6 @@
 # Automated regression inventory
 
-The first 179 methods below are indexed to the historical local run at `aee200a3`. The Phase B supplement identifies the 12 added methods in the cumulative run at `28eef1d`. Together they account for all 191 passed methods, including 32 baseline cases and 159 additional cases. Each row is one automated test method. Scenario references identify coverage groups. Some baseline tests preserve controls beyond the 17 findings. “Baseline” means the method identifier exists at `930a6ec`. The separate C class was excluded. Transcript line numbers refer to the [sanitized test transcript](evidence/django-application-tests.txt).
+The first 179 methods below are indexed to the historical local run at `aee200a3`. The Phase B supplement identifies the 12 added methods in the 191-method run at `28eef1d`. The M3-18 supplement identifies 11 additions in the current 202-method run. Together they account for all 202 passed methods, including 32 baseline and 170 additional methods. Each row is one automated test method. Scenario references identify coverage groups. Some baseline tests preserve controls beyond the 17 findings. “Baseline” means the method identifier exists at `930a6ec`. The separate C class was excluded. Transcript line numbers refer to the [sanitized test transcript](evidence/django-application-tests.txt).
 
 ## `tests/test_concurrent_profile_updates.py`
 
@@ -360,3 +360,21 @@ The line numbers in this table resolve against the cumulative section of the [Ph
 | [`DeploymentConfigurationTests.test_deploy_command_fails_on_demo_configuration_without_leaking_values`](../../../tests/test_demo_isolation.py#L174) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 208 |
 | [`DeploymentConfigurationTests.test_deployment_rejects_malformed_duplicate_and_placeholder_encryption_keys`](../../../tests/test_demo_isolation.py#L187) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 209 |
 | [`DeploymentConfigurationTests.test_valid_deployment_rotation_list_preserves_existing_ciphertext`](../../../tests/test_demo_isolation.py#L197) | [M3-ST-20](test-cases.md#m3-st-20) | Additional | 210 |
+
+## M3-18 regression supplement
+
+The complete passing method inventory is in the [202-method record](evidence/m3-18-verification.txt). Browser scenarios are indexed separately in [Browser acceptance](browser-acceptance.md).
+
+| Added automated method | Evidence line |
+|---|---:|
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_aes_rotation_preserves_index_and_duplicate_detection`](../../../tests/test_national_id_uniqueness.py#L122) | 104 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_blank_cli_accounts_and_database_pair_constraint`](../../../tests/test_national_id_uniqueness.py#L67) | 105 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_canonicalization_preserves_leading_zeroes_and_existing_outer_trimming`](../../../tests/test_national_id_uniqueness.py#L92) | 106 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_duplicate_registration_is_role_and_status_independent`](../../../tests/test_national_id_uniqueness.py#L80) | 107 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_key_validation_rejects_missing_malformed_and_reused_keys`](../../../tests/test_national_id_uniqueness.py#L103) | 108 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_randomized_ciphertexts_and_equal_blind_indexes`](../../../tests/test_national_id_uniqueness.py#L56) | 109 |
+| [`tests.test_national_id_uniqueness.NationalIDTests.test_wrong_key_or_missing_binding_fails_closed`](../../../tests/test_national_id_uniqueness.py#L112) | 110 |
+| [`tests.test_demo_isolation.DemoSeedTests.test_national_id_conflict_rolls_back_demo_without_disclosing_the_id`](../../../tests/test_demo_isolation.py#L157) | 150 |
+| [`tests.test_national_id_uniqueness.NationalIDConcurrencyTests.test_two_overlapping_registrations_commit_at_most_one_account`](../../../tests/test_national_id_uniqueness.py#L141) | 181 |
+| [`tests.test_national_id_uniqueness.NationalIDMigrationTests.test_backfill_and_reverse_preserve_ciphertext_and_idless_accounts`](../../../tests/test_national_id_uniqueness.py#L175) | 182 |
+| [`tests.test_national_id_uniqueness.NationalIDMigrationTests.test_duplicate_and_bad_ciphertext_abort_atomically_with_counts_only`](../../../tests/test_national_id_uniqueness.py#L188) | 183 |

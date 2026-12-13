@@ -2,6 +2,15 @@
 
 The physical columns below were read from PostgreSQL. The Django default column records relevant model behavior and does not imply a SQL default. FK entries identify their physical targets. Nullable columns can be omitted as NULL; a non-null character or text column can still contain an empty string.
 
+## `accounts_nationalidkeybinding`
+
+An application-controlled singleton that binds national ID writes to the dedicated blind-index key. It contains no account reference. The verifier is derived from a separate HMAC purpose string and should be treated as sensitive metadata.
+
+| Column | PostgreSQL type | Nullable | Key or SQL default | Django default | Meaning |
+|---|---|---|---|---|---|
+| `id` | `smallint` | No | PK; CHECK permits only 1 | 1 | Fixed singleton key. PostgreSQL permits at most one row. |
+| `verifier` | `bytea` | No | — | — | Application-generated 32-byte verifier. The application validates it when writing an ID. |
+
 ## `accounts_user`
 
 Application identity, roles, credentials, profile, and MFA state.
@@ -20,11 +29,12 @@ Application identity, roles, credentials, profile, and MFA state.
 | `is_active` | `boolean` | No | — | True | Account activation flag |
 | `date_joined` | `timestamp with time zone` | No | — | Current time | Account creation/join time |
 | `role` | `character varying(20)` | No | — | student | SecureLearn role |
-| `national_id_encrypted` | `text` | No | — | Empty string on omission | Versioned AES-256-GCM national ID |
+| `national_id_encrypted` | `text` | No | — | Empty string on omission | Randomized, versioned AES-256-GCM ciphertext for the supplied national ID |
 | `phone_encrypted` | `text` | No | — | Empty string on omission | Versioned AES-256-GCM phone number |
 | `mfa_enabled` | `boolean` | No | — | False | TOTP enabled flag |
 | `mfa_secret_encrypted` | `text` | No | — | Empty string on omission | Versioned AES-256-GCM TOTP shared secret |
 | `mfa_last_counter` | `bigint` | No | — | 0 | Last accepted TOTP time-step counter |
+| `national_id_blind_index` | `bytea` | Yes | Unique when populated; paired with ciphertext by CHECK | NULL | Full keyed digest of the canonical supplied ID. Nullable for an ID-less account. |
 
 ## `accounts_user_groups`
 

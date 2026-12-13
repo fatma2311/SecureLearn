@@ -45,6 +45,8 @@ jobs:
           storage_root="$(mktemp -d "${RUNNER_TEMP}/securelearn-private.XXXXXXXX")"
           mkdir -m 700 "$storage_root/tmp"
           printf 'PRIVATE_STORAGE_ROOT=%s\n' "$storage_root" >> "$GITHUB_ENV"
+          blind_index_key="$(python -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+          printf 'NATIONAL_ID_BLIND_INDEX_KEY=%s\n' "$blind_index_key" >> "$GITHUB_ENV"
       - name: Django system checks
         run: python manage.py check
       - name: Security test suite (includes the C exercise)

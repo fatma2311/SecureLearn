@@ -79,6 +79,7 @@ class ConcurrentProfileUpdateTests(SecureLearnTestCase):
         independent_fields = (
             "role", "is_active", "is_staff", "is_superuser", "password", "last_login",
             "mfa_enabled", "mfa_secret_encrypted", "mfa_last_counter", "national_id_encrypted",
+            "national_id_blind_index",
             "phone_encrypted", "last_name", "email",
         )
         updated.save(update_fields=independent_fields)

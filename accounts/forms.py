@@ -9,6 +9,7 @@ reach the User model, so a forged POST with role=admin or is_superuser=1 has no 
 """
 from django import forms
 from django.contrib.auth import password_validation
+from django.views.decorators.debug import sensitive_variables
 
 from security import validators as v
 
@@ -33,6 +34,11 @@ class PersonNameField(forms.CharField):
         return value
 
 
+class NationalIDInput(forms.TextInput):
+    def format_value(self, value):
+        return None  # Avoid rendering submitted IDs on rejected registration forms.
+
+
 class RegistrationForm(forms.Form):
     ACCOUNT_TYPES = [(User.ROLE_STUDENT, "Student"), (User.ROLE_INSTRUCTOR, "Instructor (needs admin approval)")]
 
@@ -44,7 +50,10 @@ class RegistrationForm(forms.Form):
     account_type = forms.ChoiceField(choices=ACCOUNT_TYPES)      # allow list: admin is not a choice
     national_id = forms.CharField(label="National ID (fictional, 14 digits)", max_length=14,
                                   validators=[v.validate_national_id],
-                                  widget=text_input(v.NATIONAL_ID_PATTERN, 14, inputmode="numeric"))
+                                  widget=NationalIDInput(attrs={
+                                      "pattern": v.NATIONAL_ID_PATTERN.strip("^$"),
+                                      "maxlength": 14, "inputmode": "numeric", "autocomplete": "off",
+                                  }))
     phone = forms.CharField(required=False, max_length=16, validators=[v.validate_phone],
                             widget=text_input(v.PHONE_PATTERN, 16, inputmode="tel"))
     password1 = forms.CharField(label="Password", max_length=128, strip=False,
@@ -79,6 +88,7 @@ class RegistrationForm(forms.Form):
                 self.add_error("password1", error)
         return cleaned
 
+    @sensitive_variables()
     def save(self):
         data = self.cleaned_data
         user = User(

@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 from datetime import timedelta
+from itertools import count
 from pathlib import Path
 
 from django.core.cache import cache
@@ -18,7 +19,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.management.commands.seed_demo import demo_pdf
-from accounts.models import User
+from accounts.models import NationalIDKeyBinding, User
+from accounts.national_id import load_national_id_key, national_id_key_verifier_v1
 from assignments.models import Assignment
 from courses.models import Course, Enrollment, Material
 from security.files import store_upload
@@ -26,13 +28,23 @@ from security.models import SecurityEvent
 
 PASSWORD = "Correct-Horse-2026"
 TEST_STORAGE = Path(tempfile.mkdtemp(prefix="securelearn_test_"))
+FIXTURE_NATIONAL_ID = str(80_000_000_000_000)
+FIXTURE_SEQUENCE = count(1)
+
+
+def bind_test_national_id_key():
+    # TransactionTestCase flushes the singleton row along with account data.
+    NationalIDKeyBinding.objects.get_or_create(
+        pk=1, defaults={"verifier": national_id_key_verifier_v1(load_national_id_key())},
+    )
 
 
 def make_user(username, role, password=PASSWORD, **extra):
     user = User(username=username, role=role, first_name=username.capitalize(), last_name="Test",
                 email=f"{username}@example.test", **extra)
     user.set_password(password)
-    user.set_national_id("29912310100099")
+    national_id = FIXTURE_NATIONAL_ID if username == "mona" else str(int(FIXTURE_NATIONAL_ID) + next(FIXTURE_SEQUENCE))
+    user.set_national_id(national_id)
     user.save()
     return user
 
@@ -49,6 +61,7 @@ class SecureLearnTestCase(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        bind_test_national_id_key()
         cls.admin = make_user("admin1", User.ROLE_ADMIN)
         cls.sara = make_user("sara", User.ROLE_INSTRUCTOR)
         cls.omar = make_user("omar", User.ROLE_INSTRUCTOR)

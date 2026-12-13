@@ -19,9 +19,12 @@ from django.conf import settings
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
+from django.db import IntegrityError
 from django.utils import timezone
 
+from accounts.identity import identity_conflict
 from accounts.models import User
+from accounts.national_id import NationalIDConfigurationError
 from assignments.models import Assignment, Submission
 from courses.models import Course, Enrollment, Material
 from security.files import file_write, staged_upload
@@ -125,15 +128,23 @@ class Command(BaseCommand):
         return super().execute(*args, **options)
 
     def handle(self, *args, **options):
-        with private_storage_lock(), ExitStack() as stack:
-            files = DemoSeedFiles(stack)
-            with file_write(staged=files):
-                if User.objects.filter(username="admin.demo").exists():
-                    self.stdout.write("Demo data already exists - nothing to do.")
-                    return
-                credentials = self._generate_credentials()
-                files.write_credentials(credentials)
-                self._seed(credentials, files)
+        try:
+            with private_storage_lock(), ExitStack() as stack:
+                files = DemoSeedFiles(stack)
+                with file_write(staged=files):
+                    if User.objects.filter(username="admin.demo").exists():
+                        self.stdout.write("Demo data already exists - nothing to do.")
+                        return
+                    credentials = self._generate_credentials()
+                    files.write_credentials(credentials)
+                    self._seed(credentials, files)
+        except IntegrityError as error:
+            conflict = identity_conflict(error)
+            if conflict is None or conflict[0] != "national_id":
+                raise
+            raise CommandError("Demo seeding could not reserve a fictional national ID.") from None
+        except NationalIDConfigurationError:
+            raise CommandError("Demo seeding requires the national ID key bound to the database.") from None
 
         self.stdout.write(self.style.SUCCESS(
             "Demo data created. Read demo-credentials/credentials.json under PRIVATE_STORAGE_ROOT as the service account."

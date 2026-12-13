@@ -14,7 +14,7 @@ from django.urls import reverse
 from accounts.models import User
 from security import crypto
 
-from .base import PASSWORD, SecureLearnTestCase, make_user
+from .base import FIXTURE_NATIONAL_ID, PASSWORD, SecureLearnTestCase, make_user
 
 
 class AuthenticationTests(SecureLearnTestCase):
@@ -150,8 +150,8 @@ class AuthenticationTests(SecureLearnTestCase):
             cursor.execute("SELECT national_id_encrypted FROM accounts_user WHERE username = %s", ["mona"])
             stored = cursor.fetchone()[0]
         self.assertTrue(stored.startswith("v1:"))
-        self.assertNotIn("29912310100099", stored)
-        self.assertEqual(crypto.decrypt_text(stored), "29912310100099")
+        self.assertNotIn(FIXTURE_NATIONAL_ID, stored)
+        self.assertEqual(crypto.decrypt_text(stored), FIXTURE_NATIONAL_ID)
         self.assertNotEqual(crypto.encrypt_text("same"), crypto.encrypt_text("same"))   # random nonce
 
         raw = bytearray(base64.urlsafe_b64decode(stored[3:]))
@@ -167,4 +167,4 @@ class AuthenticationTests(SecureLearnTestCase):
             self.mona.refresh_from_db()
             self.assertTrue(self.mona.national_id_encrypted.startswith("v2:"))
         with override_settings(FIELD_ENCRYPTION_KEYS=f"2:{new_key}"):     # old key destroyed
-            self.assertEqual(self.mona.get_national_id(), "29912310100099")
+            self.assertEqual(self.mona.get_national_id(), FIXTURE_NATIONAL_ID)

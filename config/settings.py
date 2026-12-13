@@ -207,6 +207,7 @@ CLAMSCAN_TIMEOUT_SECONDS = 15  # Gunicorn: 30 s; PDF worker: up to 5 s
 # The FIRST key encrypts new data; the others are only used to read old data.
 # --------------------------------------------------------------------------
 FIELD_ENCRYPTION_KEYS = os.environ["FIELD_ENCRYPTION_KEYS"]
+NATIONAL_ID_BLIND_INDEX_KEY = os.environ.get("NATIONAL_ID_BLIND_INDEX_KEY", "")
 
 # Demo helper commands (print current TOTP code). Must be False on a real server.
 DEMO_TOOLS_ENABLED = env_bool("DEMO_TOOLS_ENABLED", False)

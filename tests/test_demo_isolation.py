@@ -17,7 +17,8 @@ from django.db import connection, OperationalError
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
-from accounts.management.commands.seed_demo import Command
+from accounts.management.commands.seed_demo import DEMO_USERS, Command
+from tests.base import bind_test_national_id_key
 from accounts.models import User
 from assignments.models import Submission
 from courses.models import Course, Material
@@ -63,6 +64,7 @@ class DemoGateTests(SimpleTestCase):
 @override_settings(DEMO_TOOLS_ENABLED=True, MALWARE_SCAN_MODE="demo", SECURE_SSL_REDIRECT=False)
 class DemoSeedTests(TransactionTestCase):
     def setUp(self):
+        bind_test_national_id_key()
         self.root = Path(self.enterContext(TemporaryDirectory()))
         (self.root / "tmp").mkdir(mode=0o700)
         self.enterContext(self.settings(PRIVATE_STORAGE_ROOT=self.root, FILE_UPLOAD_TEMP_DIR=self.root / "tmp"))
@@ -151,6 +153,19 @@ class DemoSeedTests(TransactionTestCase):
         self.assertFalse(list((self.root / "materials").glob("*.pdf")))
         self.assertFalse(list((self.root / "submissions").glob("*.pdf")))
         self.assertFalse(list((self.root / "tmp").glob("*.part")))
+
+    def test_national_id_conflict_rolls_back_demo_without_disclosing_the_id(self):
+        fixture_id = DEMO_USERS[1][4]
+        existing = User(username="existing-demo-fixture")
+        existing.set_national_id(fixture_id)
+        existing.save()
+        with self.assertRaisesMessage(CommandError, "could not reserve a fictional national ID") as caught:
+            self.seed()
+        self.assertEqual(User.objects.count(), 1)
+        self.assertFalse(Course.objects.exists())
+        self.assertFalse(self.bundle.exists())
+        message = str(caught.exception) + self.output.getvalue() + self.errors.getvalue()
+        self.assertTrue(fixture_id not in message)
 
     def test_uncertain_commit_retains_bundle_and_referenced_files(self):
         commit = connection.commit

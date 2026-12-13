@@ -3,6 +3,7 @@ import os
 from django.conf import settings
 from django.core.checks import Error, Tags, register
 
+from accounts.national_id import NationalIDConfigurationError, load_national_id_key
 from security.crypto import validate_deployment_keys
 from security.malware import ScannerUnavailable, check_scanner
 from security.private_storage import (
@@ -67,4 +68,8 @@ def production_configuration_check(app_configs, **kwargs):
     except ValueError:
         errors.append(Error("Configure valid, distinct versioned field encryption keys without placeholders.",
                             id="security.E006"))
+    try:
+        load_national_id_key()
+    except NationalIDConfigurationError:
+        errors.append(Error("Configure a separate national ID blind-index key.", id="security.E007"))
     return errors

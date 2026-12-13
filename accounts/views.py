@@ -18,6 +18,7 @@ from django.contrib.auth.views import PasswordChangeView
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
 from security.events import log_event
@@ -27,6 +28,7 @@ from .forms import LoginForm, MFACodeForm, PasswordConfirmForm, ProfileForm, Reg
 from .identity import identity_conflict
 from .lockout import is_locked_out
 from .models import User
+from .national_id import NationalIDConfigurationError
 
 LOCKED_MESSAGE = "Too many failed attempts. Please wait 15 minutes and try again."
 
@@ -62,6 +64,7 @@ def complete_login(request, user):
 
 
 # ---------------------------------------------------------------- views
+@sensitive_post_parameters("national_id", "password1", "password2")
 def register(request):
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
@@ -76,6 +79,9 @@ def register(request):
                 if conflict is None:
                     raise
                 form.add_error(*conflict)
+            except NationalIDConfigurationError:
+                form.add_error(None, "Registration is temporarily unavailable.")
+                return render(request, "accounts/register.html", {"form": form}, status=503)
             else:
                 log_event(request, "registration", f"role={user.role}", user=user)
                 if user.is_active:

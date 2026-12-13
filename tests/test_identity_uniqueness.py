@@ -89,6 +89,7 @@ class IdentityUniquenessTests(SecureLearnTestCase):
             with self.subTest(field=field, second_name=second_name), transaction.atomic():
                 first = RegistrationForm(self.registration_data(first_name, "first@example.test"))
                 second_data = self.registration_data(second_name, second_email)
+                second_data["national_id"] = f"{21:014d}"
                 self.assertTrue(first.is_valid(), tuple(first.errors))
                 original_is_valid = RegistrationForm.is_valid
 

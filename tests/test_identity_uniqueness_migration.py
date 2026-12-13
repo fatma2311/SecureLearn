@@ -20,7 +20,8 @@ class IdentityMigrationTests(TransactionTestCase):
 
     def restore_current_schema(self):
         with redirect_stdout(StringIO()):
-            self.migrate(AFTER)
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
 
     def migrate(self, target):
         executor = MigrationExecutor(connection)

@@ -101,7 +101,10 @@ least-privilege features of Lecture 7.
       python3 -c "import secrets; print(secrets.token_urlsafe(50))"                           # DJANGO_SECRET_KEY
       python3 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"  # FIELD_ENCRYPTION_KEYS=1:<key>
     Use a numeric version prefix for FIELD_ENCRYPTION_KEYS. Preserve historical keys
-    needed for existing ciphertext and backups. Leave DEMO_TOOLS_ENABLED=False unless
+    needed for existing ciphertext and backups. Provision NATIONAL_ID_BLIND_INDEX_KEY
+    through the same protected configuration using a separate URL-safe base64
+    encoding of 32 cryptographically random bytes. Keep the encoded value out of
+    logs, shell history and screenshots. Leave DEMO_TOOLS_ENABLED=False unless
     an isolated demo requires it. The process environment takes precedence over .env
     for Django. Set SECURELEARN_LOG_DIR in the service environment (section 3.4).
 
@@ -153,8 +156,33 @@ least-privilege features of Lecture 7.
     remediation before retrying. The migration reports aggregate counts rather than
     identity values, flags padded or whitespace-only identities for review, and aborts
     on duplicates. Exactly empty emails remain outside the unique email index.
+    accounts.0003_national_id_uniqueness takes an account-table lock and backfills
+    blind indexes without changing stored ciphertext. Stop and drain old application
+    writers before the migration and keep them stopped until the new code is running.
+    Verify that every instance has the same dedicated key for this database.
+    The migration aborts atomically with aggregate counts if it finds duplicates,
+    unreadable ciphertext or invalid IDs. Resolve legacy conflicts only through
+    authorized account review. Trusted CLI administrators and service accounts can
+    remain ID-less. Public registration requires a valid national ID.
       python manage.py migrate
       python manage.py collectstatic --noinput
+
+    Keep the blind-index key in protected recovery storage alongside the key
+    inventory for each database backup. Restore the matching blind-index key and
+    required AES keys before enabling account writes. The database stores a key
+    verifier so registration fails closed if a writer has the wrong blind-index key.
+    AES key rotation leaves the blind index and its key unchanged. To rotate a
+    blind-index key, use a reviewed offline maintenance procedure. Stop and drain
+    all writers, verify the existing data and take a recoverable backup, rebuild
+    all digests from the authenticated ciphertext under the new key, and switch
+    the database verifier and uniqueness enforcement in the same transaction.
+    Verify coverage and uniqueness before restarting writers with the new key.
+    No online or automatic blind-index rekey command is provided. A rollback
+    must restore the old indexes and verifier with their matching key before
+    reopening registration. Coordinate key retention and recovery with Member 4.
+    Keep Django debug output and SQL parameter logging off for live traffic.
+    Verify that database and telemetry error logging omit statement parameters
+    and duplicate-key details that could contain protected field values.
     For classroom demonstrations, use a fresh, separate disposable database and a
     service-owned private storage root outside the source checkout. Set
     MALWARE_SCAN_MODE=demo and DEMO_TOOLS_ENABLED=True. After verifying both targets:
@@ -327,7 +355,8 @@ Use Gunicorn.
     The suite can change the schema and clear data in this database.
 
     Create a mode-0600 test configuration file with DB_NAME=test_securelearn_member3,
-    DB_USER, DB_PASSWORD, DB_HOST, and DB_PORT for the isolated database. Set
+    DB_USER, DB_PASSWORD, DB_HOST, DB_PORT, and a test-only NATIONAL_ID_BLIND_INDEX_KEY
+    for the isolated database. Keep the test-only key stable when using --keepdb. Set
     SECURELEARN_TEST_ENV to its absolute path. The launcher creates private temporary
     directories and generates a signing key and encryption key in memory for the run.
     Run in Bash from the repository root with .venv active and ClamAV installed:
@@ -352,14 +381,15 @@ from dotenv import dotenv_values
 name = "test_securelearn_member3"
 keys = ("DB_NAME", "DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT")
 config = dotenv_values(os.environ["SECURELEARN_TEST_ENV"], interpolate=False)
-if config.get("DB_NAME") != name or any(not config.get(key) for key in keys):
-    raise SystemExit("Supply all five database settings for the isolated test target.")
+if config.get("DB_NAME") != name or any(not config.get(key) for key in (*keys, "NATIONAL_ID_BLIND_INDEX_KEY")):
+    raise SystemExit("Supply the isolated database settings and its dedicated blind-index key.")
 os.environ.update({key: config[key] for key in keys})
 os.environ.update(
     DJANGO_SETTINGS_MODULE="config.settings", DJANGO_DEBUG="False",
     DJANGO_ALLOWED_HOSTS="localhost,127.0.0.1,testserver", DEMO_TOOLS_ENABLED="False",
     DJANGO_SECRET_KEY=secrets.token_urlsafe(64),
     FIELD_ENCRYPTION_KEYS="1:" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+    NATIONAL_ID_BLIND_INDEX_KEY=config["NATIONAL_ID_BLIND_INDEX_KEY"],
 )
 # Phase A sets the intended fixture mode explicitly and preserves the restrictive umask.
 os.umask(0o077)

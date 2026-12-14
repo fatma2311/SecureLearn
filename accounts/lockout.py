@@ -26,14 +26,25 @@ FAILURE_TYPES = ["login_failed", "mfa_failed", "login_attempt"]
 
 
 def is_locked_out(request, username):
+    """
+    M4-LOCK-02 policy (documented trade-off):
+      - 5 per username+IP and 20 per IP stop one attacker quickly;
+      - 30 per account from ALL IPs stops guessing spread over many IPs (botnet). It is higher
+        than the per-IP limit and lasts only the 15-minute window (never permanent), so an attacker
+        can at most delay - not take over - a real user; the login_blocked events show it.
+    All counters live in PostgreSQL, so every Gunicorn worker sees the same numbers (M4-LOCK-05).
+    """
     since = timezone.now() - timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
     ip = get_client_ip(request)
-    recent = SecurityEvent.objects.filter(event_type__in=FAILURE_TYPES, created_at__gte=since, ip_address=ip)
+    window = SecurityEvent.objects.filter(event_type__in=FAILURE_TYPES, created_at__gte=since)
+    recent = window.filter(ip_address=ip)
 
     failures_for_user = recent.filter(username__iexact=username).count()
     failures_for_ip = recent.count()
+    failures_for_account = window.filter(username__iexact=username).count()
     return (failures_for_user >= settings.LOGIN_FAILURE_LIMIT
-            or failures_for_ip >= settings.LOGIN_IP_FAILURE_LIMIT)
+            or failures_for_ip >= settings.LOGIN_IP_FAILURE_LIMIT
+            or failures_for_account >= settings.LOGIN_ACCOUNT_FAILURE_LIMIT)
 
 
 def _lock_key(ip):

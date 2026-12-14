@@ -124,6 +124,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Brute-force protection (our own code in accounts/lockout.py)
 LOGIN_FAILURE_LIMIT = 5          # failures per username + IP
 LOGIN_IP_FAILURE_LIMIT = 20      # failures per IP (credential stuffing across many usernames)
+LOGIN_ACCOUNT_FAILURE_LIMIT = 30 # M4-LOCK-02: failures per account from ALL IPs (distributed guessing)
 LOGIN_LOCKOUT_MINUTES = 15
 
 # MFA (TOTP). The login must be finished within 5 minutes of the password step.

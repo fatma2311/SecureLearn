@@ -1,9 +1,12 @@
 """Lecture 9 - Malware Prevention and Secure Resource Handling (TC-32 .. TC-36)."""
 import json
 import os
+import subprocess
+from unittest import mock
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test.client import BOUNDARY, encode_multipart
 from django.db import OperationalError, connection, transaction
 from django.urls import reverse
 
@@ -91,7 +94,49 @@ class ResourceTests(SecureLearnTestCase):
         post_csv(b"username,course_code\nkarim,CSS404\nkarim,MTH201\nmona,CSS404\n")
         self.assertEqual(Enrollment.objects.filter(student=self.karim).count(), 2)
         self.assertTrue(self.events("bulk_enroll").exists())
+    def test_tc40_csv_actual_size_limit(self):
+        """TC-40: reject CSV content exceeding 100 KB even if reported size is smaller."""
+        from security.csv_import import CSVRejected, parse_enrollment_csv
 
+        class MisreportedSizeUpload(SimpleUploadedFile):
+            def __init__(self, name, content):
+                super().__init__(name, content)
+                self.size = 10
+
+        content = b"username,course_code\n" + (b"karim,CSS404\n" * 10000)
+        uploaded_file = MisreportedSizeUpload("oversized.csv", content)
+
+        with self.assertRaises(CSVRejected):
+            parse_enrollment_csv(uploaded_file)
+    def test_tc41_invalid_content_length_rejected(self):
+        """TC-41: reject requests with a non-numeric Content-Length."""
+        self.login_as(self.sara)
+        response = self.client.post(
+            reverse("courses:material_upload", args=[self.css404.id]),
+            data={"title": "Invalid length"},
+            CONTENT_LENGTH="not-a-number",
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertTrue(self.events("request_too_large").exists())
+    def test_tc42_multiple_files_rejected(self):
+        """TC-42: reject a multipart request containing two uploaded files."""
+        self.login_as(self.sara)
+
+        boundary = BOUNDARY
+        body = encode_multipart(boundary, {
+            "title": "Multiple files",
+            "file": [
+                SimpleUploadedFile("first.pdf", b"%PDF-1.4 first"),
+                SimpleUploadedFile("second.pdf", b"%PDF-1.4 second"),
+            ],
+        })
+        response = self.client.post(
+            reverse("courses:material_upload", args=[self.css404.id]),
+            data=body,
+            content_type=f"multipart/form-data; boundary={boundary}",
+        )
+
+        self.assertEqual(response.status_code, 400)
     def test_tc36_database_statement_timeout(self):
         """TC-36: PostgreSQL cancels any query that runs longer than 5 seconds (execution timeout)."""
         with self.assertRaises(OperationalError) as context:
@@ -99,3 +144,66 @@ class ResourceTests(SecureLearnTestCase):
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_sleep(6)")
         self.assertIn("statement timeout", str(context.exception))
+    def test_tc37_scanner_error_rejects_upload(self):
+        """TC-37: a ClamAV error must reject the upload and clean the temporary file."""
+        from security import files
+
+        self.login_as(self.mona)
+        with self.settings(CLAMSCAN_PATH="/fake/clamscan", CLAMSCAN_DATABASE=""):
+            with mock.patch.object(
+                files.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=2, stdout="", stderr="scanner error"),
+            ):
+                response = self.client.post(
+                    reverse("assignments:submit", args=[self.assignment.id]),
+                    {"file": pdf_upload("scanner-error.pdf")},
+                )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Submission.objects.filter(student=self.mona).exists())
+        self.assertTrue(self.events("upload_rejected").exists())
+        self.assertEqual(
+            [n for n in os.listdir(TEST_STORAGE / "tmp") if n.endswith(".part")],
+            [],
+        )
+    def test_tc38_scanner_timeout_rejects_upload(self):
+        """TC-38: a ClamAV timeout must reject the upload and clean the temporary file."""
+        from security import files
+
+        self.login_as(self.mona)
+        with self.settings(CLAMSCAN_PATH="/fake/clamscan", CLAMSCAN_DATABASE=""):
+            with mock.patch.object(
+                files.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(cmd="clamscan", timeout=60),
+            ):
+                response = self.client.post(
+                    reverse("assignments:submit", args=[self.assignment.id]),
+                    {"file": pdf_upload("scanner-timeout.pdf")},
+                )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Submission.objects.filter(student=self.mona).exists())
+        self.assertTrue(self.events("upload_rejected").exists())
+        self.assertEqual(
+            [n for n in os.listdir(TEST_STORAGE / "tmp") if n.endswith(".part")],
+            [],
+        )
+    def test_tc39_temp_file_cleaned_when_copy_fails(self):
+        """TC-39: a temporary upload file must be removed if reading the upload fails."""
+        from security import files
+
+        class BrokenUpload(SimpleUploadedFile):
+            def chunks(self, chunk_size=None):
+                yield b"%PDF-1.4 partial content"
+                raise OSError("simulated upload read failure")
+
+        broken_upload = BrokenUpload("broken.pdf", b"")
+        with self.assertRaises(OSError):
+            files.copy_to_private_temp(broken_upload, max_bytes=1024)
+
+        self.assertEqual(
+            [name for name in os.listdir(TEST_STORAGE / "tmp") if name.endswith(".part")],
+            [],
+        )

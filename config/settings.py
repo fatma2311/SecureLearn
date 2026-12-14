@@ -203,8 +203,9 @@ CLAMSCAN_TIMEOUT_SECONDS = 60
 # --------------------------------------------------------------------------
 FIELD_ENCRYPTION_KEYS = os.environ["FIELD_ENCRYPTION_KEYS"]
 
-# Demo helper commands (print current TOTP code). Must be False on a real server.
+# Demo helper commands. Must be False on a real server.
 DEMO_TOOLS_ENABLED = env_bool("DEMO_TOOLS_ENABLED", False)
+DEMO_PASSWORD = os.environ.get("DEMO_PASSWORD", "")
 
 # --------------------------------------------------------------------------
 # Django REST Framework (Lecture 8: API authentication, authorization, rate limiting)

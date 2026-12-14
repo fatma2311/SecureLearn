@@ -57,11 +57,21 @@ class AbsoluteSessionTimeoutMiddleware:
 
 
 class NoStoreForLoggedInUsersMiddleware:
+    SENSITIVE_PATHS = (
+        "/accounts/login/",
+        "/accounts/register/",
+        "/accounts/password/",
+    )
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         response = self.get_response(request)
-        if request.user.is_authenticated:
-            add_never_cache_headers(response)   # Cache-Control: max-age=0, no-cache, no-store, must-revalidate, private
+
+        is_sensitive_page = request.path.startswith(self.SENSITIVE_PATHS)
+
+        if request.user.is_authenticated or is_sensitive_page:
+            add_never_cache_headers(response)
+
         return response

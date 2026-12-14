@@ -13,25 +13,28 @@ Django 6.1.4, Google Chrome / Firefox.
 
 ---------------------------------------------------------------------------
 1. DEMONSTRATION ACCOUNTS (fictional)
+
 ---------------------------------------------------------------------------
-Password for every account:  SecureLearn#2026
+Demo account passwords are configured through the DEMO_PASSWORD environment
+variable. Set DEMO_TOOLS_ENABLED=True to enable demo account creation.
+Demo tools are disabled by default and must not be enabled on production servers.
 
-  Username            Role           MFA (TOTP)   MFA setup key (type into an authenticator app)
-  admin.demo          Administrator  required     BVV3UQHCAEQD6UFRGY5YMVDRN22W45O2
-  dr.sara             Instructor     required     YUTEOSQHRMJYKRUD2WIF6GMOSQOS2LKE
-  dr.omar             Instructor     required     YVXRLWKNLMXSHFNTKPK2WQG3G76W2I2Q
-  student.mona        Student        off          -
-  student.karim       Student        off          -
-  student.layla       Student        off          -
-  pending.instructor  Instructor     -            (inactive: waits for admin approval)
+  Username            Role           MFA (TOTP)
+  admin.demo          Administrator  required
+  dr.sara             Instructor     required
+  dr.omar             Instructor     required
+  student.mona        Student        off
+  student.karim       Student        off
+  student.layla       Student        off
+  pending.instructor  Instructor     inactive (waits for admin approval)
 
-MFA codes: add the setup key to Google/Microsoft Authenticator ("enter a setup key", time based),
-or on the demo machine run:   python manage.py demo_totp dr.sara
-(demo_totp only works when DEMO_TOOLS_ENABLED=True in .env)
+MFA setup: use the demo machine's configured authenticator setup process.
+The demo_totp command only works when DEMO_TOOLS_ENABLED=True.
 
-Demo data: CSS404 Secure Programming and CSS301 Database Systems (dr.sara), MTH201 Discrete
-Mathematics (dr.omar, only 2 seats); 3 PDF materials; 4 assignments; student.mona has a graded
-submission.
+Demo data: CSS404 Secure Programming and CSS301 Database Systems (dr.sara),
+MTH201 Discrete Mathematics (dr.omar, only 2 seats); 3 PDF materials;
+4 assignments; student.mona has a graded submission.
+
 
 ---------------------------------------------------------------------------
 2. INSTALLATION (Ubuntu / WSL2)

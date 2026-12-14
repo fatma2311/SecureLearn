@@ -9,7 +9,7 @@ seeded data is stored exactly like user data (random names, private folder, SHA-
 from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
@@ -18,7 +18,6 @@ from assignments.models import Assignment, Submission
 from courses.models import Course, Enrollment, Material
 from security.files import store_upload
 
-DEMO_PASSWORD = "SecureLearn#2026"
 
 # (username, first, last, role, fictional national ID, fictional phone, fixed demo MFA secret)
 DEMO_USERS = [
@@ -63,6 +62,18 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        from django.conf import settings
+
+        if not settings.DEMO_TOOLS_ENABLED:
+            raise CommandError(
+                "Demo tools are disabled. Set DEMO_TOOLS_ENABLED=True to enable."
+            )
+        if not settings.DEMO_PASSWORD:
+            raise CommandError(
+                "DEMO_PASSWORD must be set to enable demo account creation."
+            )
+
+        demo_password = settings.DEMO_PASSWORD
         if User.objects.filter(username="admin.demo").exists():
             self.stdout.write("Demo data already exists - nothing to do.")
             return
@@ -71,7 +82,7 @@ class Command(BaseCommand):
         for username, first, last, role, national_id, phone, mfa_secret in DEMO_USERS:
             user = User(username=username, first_name=first, last_name=last, role=role,
                         email=f"{username}@securelearn.local")
-            user.set_password(DEMO_PASSWORD)
+            user.set_password(demo_password)
             user.set_national_id(national_id)
             user.set_phone(phone)
             if mfa_secret:
@@ -82,7 +93,7 @@ class Command(BaseCommand):
 
         pending = User(username="pending.instructor", first_name="Tarek", last_name="Ibrahim",
                        role=User.ROLE_INSTRUCTOR, email="pending.instructor@securelearn.local", is_active=False)
-        pending.set_password(DEMO_PASSWORD)
+        pending.set_password(demo_password)
         pending.set_national_id("28808080100077")
         pending.save()
 
@@ -126,4 +137,5 @@ class Command(BaseCommand):
                                   **store_upload(upload, "submissions"))
 
         self.stdout.write(self.style.SUCCESS(
-            f"Demo data created. All demo passwords: {DEMO_PASSWORD} (fictional, see README.txt)."))
+            "Demo data created successfully. Demo passwords are configured securely."
+        ))

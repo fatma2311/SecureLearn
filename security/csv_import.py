@@ -40,6 +40,8 @@ def parse_enrollment_csv(uploaded_file):
         raise CSVRejected(["The CSV file is larger than 100 KB."])
 
     raw = uploaded_file.read(MAX_CSV_BYTES + 1)            # bounded read
+    if len(raw) > MAX_CSV_BYTES:
+        raise CSVRejected(["The CSV file is larger than 100 KB."])
     try:
         text = raw.decode("utf-8-sig")                      # strict: bad bytes raise an error
     except UnicodeDecodeError:

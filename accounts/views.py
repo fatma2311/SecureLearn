@@ -25,7 +25,7 @@ from security.events import log_event
 
 from . import mfa
 from .forms import LoginForm, MFACodeForm, PasswordConfirmForm, ProfileForm, RegistrationForm
-from .lockout import is_locked_out
+from .lockout import finish_attempt, is_locked_out, reserve_attempt
 from .models import User
 
 LOCKED_MESSAGE = "Too many failed attempts. Please wait 15 minutes and try again."
@@ -94,16 +94,19 @@ def login_view(request):
     form = LoginForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         username = form.cleaned_data["username"]
-        # 1) refuse early if this username/IP is locked - the password is not even checked
-        if is_locked_out(request, username):
+        # 1) refuse early if this username/IP is locked - the password is not even checked.
+        #    M4-LOCK-01: the check and the attempt record happen atomically (see lockout.py).
+        attempt = reserve_attempt(request, username)
+        if attempt is None:
             log_event(request, "login_blocked", "locked out", username=username)
             form.add_error(None, LOCKED_MESSAGE)
             return render(request, "accounts/login.html", {"form": form})
 
         # 2) check the password (PBKDF2 hash comparison inside Django)
         user = authenticate(request, username=username, password=form.cleaned_data["password"])
+        finish_attempt(attempt, success=user is not None,
+                       details="" if user is not None else "wrong username or password")
         if user is None:
-            log_event(request, "login_failed", "wrong username or password", username=username)
             # one generic message: it does not reveal whether the username exists
             form.add_error(None, "Invalid username or password, or the account is not active yet.")
             return render(request, "accounts/login.html", {"form": form})

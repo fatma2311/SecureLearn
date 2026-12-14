@@ -13,6 +13,8 @@ EVENT_TYPES = {
     "login_success": ("audit", "info"),
     "login_failed": ("security", "warning"),
     "login_blocked": ("security", "critical"),
+    "login_attempt": ("security", "info"),       # M4-LOCK-01: password check reserved, result pending
+    "login_password_ok": ("audit", "info"),      # M4-LOCK-01: reserved attempt had the right password
     "logout": ("audit", "info"),
     "mfa_failed": ("security", "warning"),
     "mfa_enabled": ("audit", "info"),

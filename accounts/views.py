@@ -12,9 +12,10 @@ import time
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
+from django.db.models import F
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.views.decorators.cache import never_cache
@@ -195,11 +196,22 @@ def mfa_disable(request):
         return redirect("accounts:profile")
     form = PasswordConfirmForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        # M4-MFA-06 / M4-B12: the same brute-force limit as the login page, checked BEFORE the password
+        if is_locked_out(request, request.user.username):
+            log_event(request, "login_blocked", "locked out when disabling MFA")
+            form.add_error(None, LOCKED_MESSAGE)
+            return render(request, "accounts/mfa_disable.html", {"form": form})
         if request.user.check_password(form.cleaned_data["password"]):
-            request.user.mfa_enabled = False
-            request.user.mfa_secret_encrypted = ""
-            request.user.save(update_fields=["mfa_enabled", "mfa_secret_encrypted"])
-            log_event(request, "mfa_disabled")
+            user = request.user
+            user.mfa_enabled = False
+            user.mfa_secret_encrypted = ""
+            user.mfa_last_counter = 0
+            user.security_version = F("security_version") + 1     # end the user's OTHER sessions
+            user.save(update_fields=["mfa_enabled", "mfa_secret_encrypted", "mfa_last_counter",
+                                     "security_version"])
+            user.refresh_from_db(fields=["security_version"])
+            update_session_auth_hash(request, user)               # ... but keep this one
+            log_event(request, "mfa_disabled", "other sessions revoked")
             messages.success(request, "Two-step verification was turned off.")
             return redirect("accounts:profile")
         log_event(request, "login_failed", "wrong password when disabling MFA")

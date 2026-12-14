@@ -2,6 +2,7 @@ import os
 
 from django.conf import settings
 from django.core.checks import Error, Tags, register
+from django.core.exceptions import ImproperlyConfigured
 
 from accounts.national_id import NationalIDConfigurationError, load_national_id_key
 from security.crypto import validate_deployment_keys
@@ -65,7 +66,7 @@ def production_configuration_check(app_configs, **kwargs):
         errors.append(Error("Configure a non-placeholder production database password.", id="security.E005"))
     try:
         validate_deployment_keys(settings.FIELD_ENCRYPTION_KEYS)
-    except ValueError:
+    except ImproperlyConfigured:
         errors.append(Error("Configure valid, distinct versioned field encryption keys without placeholders.",
                             id="security.E006"))
     try:

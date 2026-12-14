@@ -11,6 +11,7 @@ AbsoluteSessionTimeoutMiddleware (Lecture 6/8: absolute session expiration)
     The idle timeout (30 min) is handled by Django's SESSION_COOKIE_AGE + SESSION_SAVE_EVERY_REQUEST.
     This adds the absolute limit: 8 hours after login, the session ends even if the user is active.
 """
+import math
 import time
 
 from django.conf import settings
@@ -95,10 +96,18 @@ class AbsoluteSessionTimeoutMiddleware:
 
     def __call__(self, request):
         if request.user.is_authenticated:
-            login_time = request.session.get("login_time", 0)
-            if time.time() - login_time > settings.SESSION_ABSOLUTE_TIMEOUT:
-                log_event(request, "session_expired", "absolute timeout reached")
+            # M4-SESSION-02: a missing, broken or future login_time ends the session (no HTTP 500,
+            # no session that never expires).
+            try:
+                age = time.time() - float(request.session.get("login_time", 0))
+            except (TypeError, ValueError, OverflowError):
+                age = -1
+            if not math.isfinite(age) or not 0 <= age <= settings.SESSION_ABSOLUTE_TIMEOUT:
+                log_event(request, "session_expired", "absolute timeout reached or invalid login time")
                 logout(request)               # deletes the server-side session
+                if request.path.startswith("/api/"):
+                    # the user is anonymous now: DRF answers with its normal JSON "not authenticated" error
+                    return self.get_response(request)
                 messages.info(request, "Your session expired. Please log in again.")
                 return redirect(settings.LOGIN_URL)
         return self.get_response(request)

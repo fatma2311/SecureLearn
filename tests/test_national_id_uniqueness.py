@@ -166,8 +166,12 @@ class NationalIDConcurrencyTests(TransactionTestCase):
 
 class NationalIDMigrationTests(TransactionTestCase):
     def setUp(self):
-        self.addCleanup(self.migrate, AFTER)
+        self.addCleanup(self.restore_current_schema)
         self.LegacyUser = self.migrate(BEFORE).get_model("accounts", "User")
+
+    def restore_current_schema(self):
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
     def migrate(self, target):
         return MigrationExecutor(connection).migrate([target]).apps

@@ -9,9 +9,13 @@ reach the User model, so a forged POST with role=admin or is_superuser=1 has no 
 """
 from django import forms
 from django.contrib.auth import password_validation
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
+from django.contrib.auth.hashers import check_password
+from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
 from security import validators as v
+from security.crypto import DecryptionError
 
 from .models import User
 
@@ -138,7 +142,11 @@ class ProfileForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._original_profile = {field: getattr(self.instance, field) for field in self.Meta.fields}
-        self._original_phone = self.instance.get_phone()
+        try:
+            self._original_phone = self.instance.get_phone()
+        except DecryptionError:
+            # A blank rendered for unreadable data must not erase the stored ciphertext.
+            self._original_phone = ""
         self._prepared_phone_ciphertext = None
         self._profile_saved = False
         self.fields["email"].required = not self.is_bound or self.add_prefix("email") in self.data
@@ -185,3 +193,47 @@ class ProfileForm(forms.ModelForm):
             user.save(update_fields=update_fields)
             self._profile_saved = True
         return user
+
+
+class PasswordStateChanged(Exception):
+    """The credential or security state changed during form validation."""
+
+
+class SelectivePasswordSave:
+    reset_state_fields = ()
+
+    def __init__(self, user, *args, **kwargs):
+        fields = ("password", "security_version", *self.reset_state_fields)
+        self._password_state = {field: getattr(user, field) for field in fields}
+        super().__init__(user, *args, **kwargs)
+
+    @sensitive_variables()
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if commit:
+            alias = user._state.db
+            version = self._password_state["security_version"] + 1
+            with transaction.atomic(using=alias):
+                changed = User.objects.using(alias).filter(
+                    pk=user.pk, is_active=True, **self._password_state,
+                ).update(password=user.password, security_version=version)
+                if not changed:
+                    raise PasswordStateChanged()
+                password_validation.password_changed(self.cleaned_data["new_password1"], user)
+                user._password = None
+                user.security_version = version
+        return user
+
+
+class SecurePasswordChangeForm(SelectivePasswordSave, PasswordChangeForm):
+    @sensitive_variables()
+    def clean_old_password(self):
+        old_password = self.cleaned_data["old_password"]
+        if not check_password(old_password, self._password_state["password"]):
+            raise forms.ValidationError(self.error_messages["password_incorrect"], code="password_incorrect")
+        return old_password
+
+
+class SecureSetPasswordForm(SelectivePasswordSave, SetPasswordForm):
+    # Django's reset token also incorporates these fields.
+    reset_state_fields = ("email", "last_login")

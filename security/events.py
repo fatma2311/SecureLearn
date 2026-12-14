@@ -15,7 +15,7 @@ from .models import EVENT_TYPES, SecurityEvent
 logger = logging.getLogger("securelearn")
 
 REJECTED_REQUEST_EVENTS = ("request_too_large", "rate_limited")
-LOCKOUT_FAILURE_EVENTS = ("login_failed", "mfa_failed")
+LOCKOUT_FAILURE_EVENTS = ("login_failed", "mfa_failed", "login_attempt")
 LOG_LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "critical": logging.CRITICAL}
 ROUTE_PARAMETER = re.compile(r"<(?:(\w+):)?(\w+)>")
 
@@ -89,7 +89,7 @@ def log_event(request, event_type, details="", user=None, username=""):
     request_user = getattr(request, "user", None)
     if user is None and request_user is not None and request_user.is_authenticated:
         user = request_user
-    if username and request is not None and event_type in ("login_failed", "login_blocked"):
+    if username and request is not None and event_type in (*LOCKOUT_FAILURE_EVENTS, "login_blocked"):
         username = login_audit_username(request, username)
     elif user is not None:
         username = user.username
@@ -111,3 +111,18 @@ def log_event(request, event_type, details="", user=None, username=""):
 
     transaction.on_commit(lambda: _emit(LOG_LEVELS[severity], **fields, persisted=True, event_id=event.pk))
     return event
+
+
+def finish_login_attempt(event, event_type, details):
+    """Replace a pending attempt and emit only committed, allow-listed telemetry."""
+    category, severity = EVENT_TYPES[event_type]
+    fields = {"event_type": event_type, "category": category, "actor_id": event.user_id}
+    event.event_type, event.category, event.severity = event_type, category, severity
+    event.details = _bounded_text(details, 500)
+    try:
+        with transaction.atomic():
+            event.save(update_fields=["event_type", "category", "severity", "details"])
+    except DatabaseError:
+        _emit(logging.ERROR, **fields, event_id=event.pk, persisted=False)
+        raise
+    transaction.on_commit(lambda: _emit(LOG_LEVELS[severity], **fields, persisted=True, event_id=event.pk))

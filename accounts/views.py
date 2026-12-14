@@ -8,25 +8,30 @@ Login is a two-step process when MFA applies:
 login() creates a NEW session ID (prevents session fixation) and we store the login time
 for the 8-hour absolute timeout.
 """
+import math
 import time
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
-from django.contrib.auth.views import PasswordChangeView
-from django.db import IntegrityError, transaction
+from django.contrib.auth.views import PasswordChangeView, PasswordResetConfirmView
+from django.db import DatabaseError, IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
+from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
 from security.events import log_event
 
 from . import mfa
-from .forms import LoginForm, MFACodeForm, PasswordConfirmForm, ProfileForm, RegistrationForm
+from .forms import (
+    LoginForm, MFACodeForm, PasswordConfirmForm, PasswordStateChanged, ProfileForm, RegistrationForm,
+    SecurePasswordChangeForm, SecureSetPasswordForm,
+)
 from .identity import identity_conflict
-from .lockout import is_locked_out
+from .lockout import finish_attempt, reserve_attempt
 from .models import User
 from .national_id import NationalIDConfigurationError
 
@@ -36,22 +41,38 @@ LOCKED_MESSAGE = "Too many failed attempts. Please wait 15 minutes and try again
 # ---------------------------------------------------------------- helpers
 def start_pending_login(request, user):
     """Password was correct; remember it for up to 5 minutes while we ask for the MFA code."""
+    clear_pending_login(request)        # M4-MFA-02: drop any half-finished state of an earlier login
     request.session["mfa_pending_user"] = user.pk
     request.session["mfa_pending_since"] = time.time()
+    request.session["mfa_pending_version"] = user.security_version
+
+
+def pending_time_valid(since):
+    try:
+        age = time.time() - float(since)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(age) and 0 <= age <= settings.MFA_PENDING_SECONDS
 
 
 def get_pending_user(request):
     """The user who passed the password step, or None if there is none or it expired."""
     user_id = request.session.get("mfa_pending_user")
     since = request.session.get("mfa_pending_since", 0)
-    if not user_id or time.time() - since > settings.MFA_PENDING_SECONDS:
+    if type(user_id) is not int or not pending_time_valid(since):
         clear_pending_login(request)
         return None
-    return User.objects.filter(pk=user_id, is_active=True).first()
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if user is None or user.security_version != request.session.get("mfa_pending_version"):
+        # The account changed (role, MFA reset, status) after the password step: start again.
+        clear_pending_login(request)
+        return None
+    return user
 
 
 def clear_pending_login(request):
-    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_setup_secret"):
+    for key in ("mfa_pending_user", "mfa_pending_since", "mfa_pending_version",
+                "mfa_setup_secret", "mfa_setup_user", "mfa_setup_since"):
         request.session.pop(key, None)
 
 
@@ -93,22 +114,35 @@ def register(request):
     return render(request, "accounts/register.html", {"form": form})
 
 
+@never_cache            # M4-MFA-07: Cache-Control: no-store on authentication pages
+@sensitive_post_parameters("password")
 def login_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
     form = LoginForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         username = form.cleaned_data["username"]
-        # 1) refuse early if this username/IP is locked - the password is not even checked
-        if is_locked_out(request, username):
+        # 1) refuse early if this username/IP is locked - the password is not even checked.
+        #    M4-LOCK-01: the check and the attempt record happen atomically (see lockout.py).
+        try:
+            attempt = reserve_attempt(request, username)
+        except DatabaseError:
+            form.add_error(None, "Login is temporarily unavailable.")
+            return render(request, "accounts/login.html", {"form": form}, status=503)
+        if attempt is None:
             log_event(request, "login_blocked", "locked out", username=username)
             form.add_error(None, LOCKED_MESSAGE)
             return render(request, "accounts/login.html", {"form": form})
 
         # 2) check the password (PBKDF2 hash comparison inside Django)
         user = authenticate(request, username=username, password=form.cleaned_data["password"])
+        try:
+            finish_attempt(attempt, success=user is not None,
+                           details="" if user is not None else "wrong username or password")
+        except DatabaseError:
+            form.add_error(None, "Login is temporarily unavailable.")
+            return render(request, "accounts/login.html", {"form": form}, status=503)
         if user is None:
-            log_event(request, "login_failed", "wrong username or password", username=username)
             # one generic message: it does not reveal whether the username exists
             form.add_error(None, "Invalid username or password, or the account is not active yet.")
             return render(request, "accounts/login.html", {"form": form})
@@ -125,6 +159,8 @@ def login_view(request):
     return render(request, "accounts/login.html", {"form": form})
 
 
+@never_cache
+@sensitive_post_parameters("code")
 def mfa_verify(request):
     user = get_pending_user(request)
     if user is None:
@@ -133,18 +169,22 @@ def mfa_verify(request):
 
     form = MFACodeForm(request.POST or None)
     if request.method == "POST":
-        if is_locked_out(request, user.username):
+        attempt = reserve_attempt(request, user.username, user=user)
+        if attempt is None:
             log_event(request, "login_blocked", "locked out at MFA step", user=user)
             clear_pending_login(request)
             messages.error(request, LOCKED_MESSAGE)
             return redirect("accounts:login")
-        if form.is_valid() and mfa.verify_user_code(user, form.cleaned_data["code"]):
+        accepted = form.is_valid() and mfa.verify_user_code(user, form.cleaned_data["code"])
+        finish_attempt(attempt, accepted, "" if accepted else "wrong or reused code", mfa=True)
+        if accepted:
             return complete_login(request, user)
-        log_event(request, "mfa_failed", "wrong or reused code", user=user)
         form.add_error(None, "The code is not valid. Wait for a new code and try again.")
     return render(request, "accounts/mfa_verify.html", {"form": form})
 
 
+@never_cache            # this page shows the shared secret and its QR code
+@sensitive_post_parameters("code")
 def mfa_setup(request):
     """Used by a pending staff login (MFA required) or by a logged-in student who wants MFA."""
     pending_user = None if request.user.is_authenticated else get_pending_user(request)
@@ -154,30 +194,44 @@ def mfa_setup(request):
     if user.mfa_enabled:
         return redirect("accounts:dashboard")
 
+    # M4-MFA-02: the setup secret belongs to ONE account and expires; never reuse another one's.
     secret = request.session.get("mfa_setup_secret")
-    if not secret:
+    if (not secret or request.session.get("mfa_setup_user") != user.pk
+            or not pending_time_valid(request.session.get("mfa_setup_since", 0))):
         secret = mfa.new_secret()
         request.session["mfa_setup_secret"] = secret
+        request.session["mfa_setup_user"] = user.pk
+        request.session["mfa_setup_since"] = time.time()
 
     form = MFACodeForm(request.POST or None)
     if request.method == "POST":
-        if is_locked_out(request, user.username):
+        attempt = reserve_attempt(request, user.username, user=user)
+        if attempt is None:
             log_event(request, "login_blocked", "locked out at MFA setup", user=user)
             clear_pending_login(request)
             return redirect("accounts:login")
         counter = mfa.check_code(secret, form.cleaned_data["code"], 0) if form.is_valid() else None
+        finish_attempt(attempt, counter is not None, "" if counter is not None else "wrong code during setup",
+                       mfa=True)
         if counter is not None:
             user.set_mfa_secret(secret)
-            user.mfa_enabled = True
-            user.mfa_last_counter = counter
-            user.save(update_fields=["mfa_secret_encrypted", "mfa_enabled", "mfa_last_counter"])
-            request.session.pop("mfa_setup_secret", None)
+            next_version = user.security_version + 1
+            updated = User.objects.filter(
+                pk=user.pk, is_active=True, mfa_enabled=False, security_version=user.security_version,
+            ).update(mfa_secret_encrypted=user.mfa_secret_encrypted, mfa_enabled=True,
+                     mfa_last_counter=counter, security_version=next_version)
+            if not updated:
+                clear_pending_login(request)
+                return redirect("accounts:login")
+            user.mfa_enabled, user.mfa_last_counter, user.security_version = True, counter, next_version
+            for key in ("mfa_setup_secret", "mfa_setup_user", "mfa_setup_since"):
+                request.session.pop(key, None)
             log_event(request, "mfa_enabled", user=user)
             if pending_user is not None:
                 return complete_login(request, user)
+            update_session_auth_hash(request, user)
             messages.success(request, "Two-step verification is now on.")
             return redirect("accounts:profile")
-        log_event(request, "mfa_failed", "wrong code during setup", user=user)
         form.add_error(None, "The code is not valid. Check the time on your phone and try again.")
 
     uri = mfa.provisioning_uri(secret, user.username)
@@ -185,7 +239,9 @@ def mfa_setup(request):
                   {"form": form, "secret": secret, "qr_code": mfa.qr_code_data_uri(uri)})
 
 
+@never_cache
 @login_required
+@sensitive_post_parameters("password")
 def mfa_disable(request):
     """Students may turn MFA off, but only after typing their password again (re-authentication)."""
     if request.user.mfa_required:
@@ -193,14 +249,29 @@ def mfa_disable(request):
         return redirect("accounts:profile")
     form = PasswordConfirmForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        if request.user.check_password(form.cleaned_data["password"]):
-            request.user.mfa_enabled = False
-            request.user.mfa_secret_encrypted = ""
-            request.user.save(update_fields=["mfa_enabled", "mfa_secret_encrypted"])
-            log_event(request, "mfa_disabled")
+        # M4-MFA-06 / M4-B12: the same brute-force limit as the login page, checked BEFORE the password
+        attempt = reserve_attempt(request, request.user.username)
+        if attempt is None:
+            log_event(request, "login_blocked", "locked out when disabling MFA")
+            form.add_error(None, LOCKED_MESSAGE)
+            return render(request, "accounts/mfa_disable.html", {"form": form})
+        user = request.user
+        accepted = user.check_password(form.cleaned_data["password"])
+        finish_attempt(attempt, accepted, "" if accepted else "wrong password when disabling MFA")
+        if accepted:
+            next_version = user.security_version + 1
+            updated = User.objects.filter(
+                pk=user.pk, is_active=True, role=User.ROLE_STUDENT, mfa_enabled=True,
+                security_version=user.security_version, password=user.password,
+            ).update(mfa_enabled=False, mfa_secret_encrypted="", mfa_last_counter=0, security_version=next_version)
+            if not updated:
+                return redirect("accounts:profile")
+            user.mfa_enabled, user.mfa_secret_encrypted, user.mfa_last_counter = False, "", 0
+            user.security_version = next_version
+            update_session_auth_hash(request, user)
+            log_event(request, "mfa_disabled", "other sessions revoked")
             messages.success(request, "Two-step verification was turned off.")
             return redirect("accounts:profile")
-        log_event(request, "login_failed", "wrong password when disabling MFA")
         form.add_error("password", "Wrong password.")
     return render(request, "accounts/mfa_disable.html", {"form": form})
 
@@ -246,11 +317,29 @@ def profile(request):
 
 class SecurePasswordChangeView(PasswordChangeView):
     """Django's view asks for the old password (re-authentication); we add the audit event."""
+    form_class = SecurePasswordChangeForm
     template_name = "accounts/password_change.html"
     success_url = reverse_lazy("accounts:profile")
 
     def form_valid(self, form):
-        response = super().form_valid(form)
+        try:
+            response = super().form_valid(form)
+        except PasswordStateChanged:
+            form.add_error(None, "Account security settings changed. Please start again.")
+            return self.form_invalid(form)
         log_event(self.request, "password_changed")
         messages.success(self.request, "Password changed.")
+        return response
+
+
+class SecurePasswordResetConfirmView(PasswordResetConfirmView):
+    form_class = SecureSetPasswordForm
+
+    def form_valid(self, form):
+        try:
+            response = super().form_valid(form)
+        except PasswordStateChanged:
+            form.add_error(None, "Account security settings changed. Please start again.")
+            return self.form_invalid(form)
+        log_event(self.request, "password_changed", "password reset", user=form.user)
         return response

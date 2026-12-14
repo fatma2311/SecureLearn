@@ -51,7 +51,7 @@ class SubmissionFixtures:
         client = Client(**kwargs)
         client.force_login(user)
         session = client.session
-        session["login_time"] = time.time()
+        session["login_time"] = int(time.time()) - 1
         session.save()
         return client
 
@@ -263,13 +263,17 @@ class SubmissionConcurrencyTests(SubmissionFixtures, TransactionTestCase):
 
 class SubmissionRevalidationTests(SubmissionFixtures, TransactionTestCase):
     def test_deadline_enrollment_account_and_deleted_assignment_rechecked_after_scan(self):
-        uploader = self.client_for(self.student)
         for change, status in (
             ("deadline", 302), ("enrollment", 403), ("inactive", 403), ("role", 403), ("deleted", 404),
         ):
             with self.subTest(change=change):
+                uploader = self.client_for(self.student)
+                scan_started = False
+
                 @contextmanager
                 def change_after_scan(file, folder):
+                    nonlocal scan_started
+                    scan_started = True
                     self.assertFalse(connection.in_atomic_block)
                     with staged_upload(file, folder) as staged:
                         if change == "deadline":
@@ -286,6 +290,7 @@ class SubmissionRevalidationTests(SubmissionFixtures, TransactionTestCase):
 
                 with patch("assignments.views.staged_upload", change_after_scan):
                     response = self.submit(uploader, "work.pdf")
+                self.assertTrue(scan_started, "The account reached the post-scan revalidation path")
                 self.assertEqual(response.status_code, status)
                 self.assertFalse(Submission.objects.filter(assignment_id=self.assignment.pk).exists())
                 self.assertFalse(SecurityEvent.objects.filter(event_type="file_uploaded").exists())

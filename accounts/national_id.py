@@ -1,6 +1,5 @@
 """Version 1 of the national ID blind index, independent of field encryption."""
 import base64
-import binascii
 import hmac
 import re
 
@@ -28,7 +27,7 @@ def load_national_id_key():
     try:
         key = base64.b64decode(encoded, altchars=b"-_", validate=True)
         _, encryption_keys = load_keys()
-    except (TypeError, ValueError, binascii.Error):
+    except (ValueError, ImproperlyConfigured):
         raise NationalIDConfigurationError(message) from None
     if (base64.urlsafe_b64encode(key).decode("ascii") != encoded
             or len(set(key)) < 2 or key in encryption_keys.values()

@@ -94,7 +94,8 @@ class SecureLearnTestCase(TestCase):
         client = client or self.client
         client.force_login(user)
         session = client.session
-        session["login_time"] = time.time()
+        # Keep ordinary authorized sessions away from the strict future-time boundary.
+        session["login_time"] = int(time.time()) - 1
         session.save()
         return client
 

@@ -11,6 +11,7 @@ from django import forms
 from django.contrib.auth import password_validation
 
 from security import validators as v
+from security.crypto import DecryptionError
 
 from .models import User
 
@@ -120,7 +121,10 @@ class ProfileForm(forms.ModelForm):
         self.fields["first_name"].validators += [v.validate_person_name]
         self.fields["last_name"].validators += [v.validate_person_name]
         self.fields["email"].required = True
-        self.fields["phone"].initial = self.instance.get_phone()
+        try:
+            self.fields["phone"].initial = self.instance.get_phone()
+        except DecryptionError:                  # M4-CRYPTO-06: show nothing, keep the stored value
+            self.fields["phone"].initial = ""
 
     def clean_email(self):
         email = self.cleaned_data["email"].lower()
@@ -130,7 +134,8 @@ class ProfileForm(forms.ModelForm):
 
     def save(self, commit=True):
         user = super().save(commit=False)
-        user.set_phone(self.cleaned_data.get("phone", ""))
+        if "phone" in self.changed_data:          # M4-CRYPTO-06: an unreadable phone is not wiped by accident
+            user.set_phone(self.cleaned_data.get("phone", ""))
         if commit:
             user.save()
         return user

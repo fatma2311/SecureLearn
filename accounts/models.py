@@ -9,7 +9,8 @@ from django.conf import settings
 from django.db import models
 from django.utils.crypto import salted_hmac
 
-from security.crypto import decrypt_text, encrypt_text
+from security.crypto import DecryptionError, decrypt_text, encrypt_text
+from security.events import log_event
 
 
 class SecureLearnUserManager(UserManager):
@@ -99,7 +100,11 @@ class User(AbstractUser):
 
     def masked_national_id(self):
         """Show only the last 4 digits on screen (data minimisation)."""
-        value = self.get_national_id()
+        try:
+            value = self.get_national_id()
+        except DecryptionError:                  # M4-CRYPTO-06: never show ciphertext or an error page
+            log_event(None, "integrity_failed", "national ID could not be decrypted", user=self)
+            return "[unavailable]"
         return ("*" * 10 + value[-4:]) if value else ""
 
     def set_phone(self, value):

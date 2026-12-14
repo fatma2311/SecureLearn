@@ -4,7 +4,6 @@ import os
 import time
 
 import pyotp
-from cryptography.exceptions import InvalidTag
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.db import connection
@@ -156,7 +155,7 @@ class AuthenticationTests(SecureLearnTestCase):
 
         raw = bytearray(base64.urlsafe_b64decode(stored[3:]))
         raw[-1] ^= 1                                                       # flip one bit
-        with self.assertRaises(InvalidTag):
+        with self.assertRaises(crypto.DecryptionError):                    # M4-CRYPTO-06: no raw InvalidTag
             crypto.decrypt_text("v1:" + base64.urlsafe_b64encode(bytes(raw)).decode())
 
         from django.conf import settings

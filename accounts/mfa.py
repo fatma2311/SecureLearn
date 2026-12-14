@@ -21,6 +21,9 @@ import pyotp
 import qrcode
 from django.conf import settings
 
+from security.crypto import DecryptionError
+from security.events import log_event
+
 from .models import User
 
 STEP_SECONDS = 30
@@ -73,7 +76,14 @@ def verify_user_code(user, code):
     refuses the code if, meanwhile, the account was deactivated, MFA was reset or the secret
     was replaced.
     """
-    counter = check_code(user.get_mfa_secret(), code, user.mfa_last_counter)
+    try:
+        secret = user.get_mfa_secret()
+    except DecryptionError:
+        # M4-CRYPTO-06: a damaged MFA secret blocks the login. MFA is NOT switched off and the
+        # stored value is kept unchanged for investigation; an administrator can reset MFA.
+        log_event(None, "integrity_failed", "MFA secret could not be decrypted", user=user)
+        return False
+    counter = check_code(secret, code, user.mfa_last_counter)
     if counter is None:
         return False
     won = User.objects.filter(

@@ -1,5 +1,6 @@
 """Lecture 6 - Secure Authentication and Cryptographic Protection (TC-15 .. TC-21)."""
 import base64
+import io
 import os
 import time
 
@@ -74,7 +75,10 @@ class AuthenticationTests(SecureLearnTestCase):
         self.assertRedirects(response, reverse("accounts:mfa_verify"))
         self.assertNotIn("_auth_user_id", self.client.session)          # NOT logged in after the password
 
-        response = self.client.post(reverse("accounts:mfa_verify"), {"code": "000000"})
+        totp, now = pyotp.TOTP(secret), time.time()
+        valid_now = {totp.at(now + drift) for drift in (-60, -30, 0, 30, 60)}
+        wrong = next(f"{n:06d}" for n in range(1000000) if f"{n:06d}" not in valid_now)
+        response = self.client.post(reverse("accounts:mfa_verify"), {"code": wrong})
         self.assertContains(response, "The code is not valid")
         self.assertTrue(self.events("mfa_failed").filter(username="sara").exists())
 
@@ -162,7 +166,7 @@ class AuthenticationTests(SecureLearnTestCase):
         old_keys = settings.FIELD_ENCRYPTION_KEYS
         new_key = base64.urlsafe_b64encode(os.urandom(32)).decode()
         with override_settings(FIELD_ENCRYPTION_KEYS=f"2:{new_key},{old_keys}"):
-            call_command("rotate_keys", stdout=open(os.devnull, "w"))
+            call_command("rotate_keys", stdout=io.StringIO())
             self.mona.refresh_from_db()
             self.assertTrue(self.mona.national_id_encrypted.startswith("v2:"))
         with override_settings(FIELD_ENCRYPTION_KEYS=f"2:{new_key}"):     # old key destroyed

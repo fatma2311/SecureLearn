@@ -103,6 +103,9 @@ def user_action(request, user_id, action):
             old_role = target.role
             target.role = form.cleaned_data["role"]
             fields = ["role"]
+            if target.role != User.ROLE_ADMIN:                 # M4-RBAC-06: a demoted admin keeps no Django flags
+                target.is_staff = target.is_superuser = False
+                fields += ["is_staff", "is_superuser"]
             event, detail = "role_changed", f"{target.username}: {old_role} -> {target.role}"
         else:  # reset_mfa
             target.mfa_enabled = False

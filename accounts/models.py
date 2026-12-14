@@ -16,6 +16,8 @@ class SecureLearnUserManager(UserManager):
     def create_superuser(self, username, email=None, password=None, **extra_fields):
         """`manage.py createsuperuser` creates an administrator role account."""
         extra_fields.setdefault("role", User.ROLE_ADMIN)
+        if extra_fields["role"] != User.ROLE_ADMIN:          # M4-RBAC-06: no "student superuser"
+            raise ValueError("A superuser must have the administrator role.")
         return super().create_superuser(username, email, password, **extra_fields)
 
 
@@ -41,6 +43,16 @@ class User(AbstractUser):
     security_version = models.PositiveIntegerField(default=0)
 
     objects = SecureLearnUserManager()
+
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            # M4-RBAC-05: "choices" is only checked by forms; the database now refuses any other role.
+            models.CheckConstraint(condition=models.Q(role__in=["student", "instructor", "admin"]),
+                                   name="valid_securelearn_user_role"),
+            # M4-RBAC-06: Django's own privilege flags are allowed only on administrator accounts.
+            models.CheckConstraint(condition=models.Q(is_staff=False, is_superuser=False) | models.Q(role="admin"),
+                                   name="django_flags_only_for_admin_role"),
+        ]
 
     # ---- session revocation (M4-RBAC-02, M4-RBAC-03, M4-SESSION-06) ----
     # Django saves get_session_auth_hash() in the session at login() and recomputes it on every

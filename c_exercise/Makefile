@@ -25,6 +25,13 @@ secure: parser_secure.c
 secure_asan: parser_secure.c
 	$(CC) $(WARN) -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ $<
 
+test:
+	$(MAKE) clean
+	$(MAKE) all
+	./run_tests.sh
+
+.PHONY: all clean test
+
 clean:
 	rm -f vulnerable_noprotect vulnerable_canary vulnerable_asan secure secure_asan
 	rm -rf results

@@ -33,7 +33,9 @@ BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 def request_too_large(request, *, file_limit=False):
     log_event(request, "request_too_large", "coursework file limit" if file_limit else "request body limit")
     text = "The file is larger than the 10 MB limit." if file_limit else "Request is too large."
-    return HttpResponse(text, status=413, content_type="text/plain")
+    response = HttpResponse(text, status=413, content_type="text/plain")
+    add_never_cache_headers(response)
+    return response
 
 
 class RequestSizeLimitMiddleware:

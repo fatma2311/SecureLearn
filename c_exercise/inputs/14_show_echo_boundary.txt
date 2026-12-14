@@ -1,0 +1,10 @@
+COUNT 2
+STU0001:Mona Adel:80
+STU0002:Karim Hassan:72
+SHOW 0
+SHOW 1
+SHOW 2
+SHOW -1
+ECHO 5 Hello
+ECHO 6 Hello
+ECHO 0 Hello

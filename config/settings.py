@@ -46,10 +46,12 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
-    "security.middleware.RequestSizeLimitMiddleware",           # L9: reject huge requests first
     "django.middleware.security.SecurityMiddleware",            # L8: HSTS, nosniff, HTTPS redirect
-    "whitenoise.middleware.WhiteNoiseMiddleware",               # serves /static/ files (CSS, JS) only
     "django.middleware.csp.ContentSecurityPolicyMiddleware",    # L8: Content Security Policy
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",   # L8: anti-clickjacking
+    # Apply security headers to early rejections. Check size before sessions, CSRF and views.
+    "security.middleware.RequestSizeLimitMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",               # serves /static/ files (CSS, JS) only
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",                # L8: anti-CSRF tokens
@@ -58,7 +60,6 @@ MIDDLEWARE = [
     "security.middleware.NoStoreForLoggedInUsersMiddleware",    # L8: no browser caching of private pages
     # must come AFTER MessageMiddleware: it shows a "session expired" message (bug VULN-01, fixed)
     "security.middleware.AbsoluteSessionTimeoutMiddleware",     # L6: 8-hour absolute session limit
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",   # L8: anti-clickjacking
 ]
 
 ROOT_URLCONF = "config.urls"

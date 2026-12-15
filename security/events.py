@@ -4,6 +4,7 @@ import ipaddress
 import logging
 import re
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, transaction
 from django.utils.crypto import salted_hmac
@@ -14,7 +15,7 @@ from .models import EVENT_TYPES, SecurityEvent
 
 logger = logging.getLogger("securelearn")
 
-REJECTED_REQUEST_EVENTS = ("request_too_large", "rate_limited")
+REJECTED_REQUEST_EVENTS = ("invalid_request_framing", "request_too_large", "rate_limited")
 LOCKOUT_FAILURE_EVENTS = ("login_failed", "mfa_failed", "login_attempt")
 LOG_LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "critical": logging.CRITICAL}
 ROUTE_PARAMETER = re.compile(r"<(?:(\w+):)?(\w+)>")
@@ -28,6 +29,10 @@ def get_client_ip(request):
     if request is None:
         return None
     address = request.META.get("REMOTE_ADDR")
+    if address == "" and settings.SECURELEARN_PROXY_SOCKET:
+        # Gunicorn leaves REMOTE_ADDR empty for a Unix peer. The front proxy
+        # overwrites this header, and the startup gate requires a private socket.
+        address = request.META.get("HTTP_X_SECURELEARN_CLIENT_IP")
     if not isinstance(address, str) or len(address) > 45 or "%" in address:
         return None
     try:

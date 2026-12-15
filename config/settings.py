@@ -211,8 +211,10 @@ CLAMSCAN_TIMEOUT_SECONDS = 15  # Gunicorn: 30 s; PDF worker: up to 5 s
 FIELD_ENCRYPTION_KEYS = os.environ["FIELD_ENCRYPTION_KEYS"]
 NATIONAL_ID_BLIND_INDEX_KEY = os.environ.get("NATIONAL_ID_BLIND_INDEX_KEY", "")
 
-# Demo helper commands (print current TOTP code). Must be False on a real server.
+# Demo helper commands. Must be False on a real server.
 DEMO_TOOLS_ENABLED = env_bool("DEMO_TOOLS_ENABLED", False)
+SECURELEARN_DEPLOYMENT_MODE = os.environ.get("SECURELEARN_DEPLOYMENT_MODE", "production")
+SECURELEARN_PROXY_SOCKET = os.environ.get("SECURELEARN_PROXY_SOCKET", "")
 
 # --------------------------------------------------------------------------
 # Django REST Framework (Lecture 8: API authentication, authorization, rate limiting)

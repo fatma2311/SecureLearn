@@ -29,6 +29,7 @@ EVENT_TYPES = {
     "csrf_failed": ("security", "warning"),
     "rate_limited": ("security", "warning"),
     "request_too_large": ("security", "warning"),
+    "invalid_request_framing": ("security", "warning"),
     "invalid_input": ("security", "info"),
     # files (Lectures 7 and 9)
     "upload_rejected": ("security", "warning"),

@@ -38,6 +38,11 @@ def request_too_large(request, *, file_limit=False):
     return response
 
 
+def invalid_request_framing(request, message, status):
+    log_event(request, "invalid_request_framing", message)
+    return HttpResponse(message, status=status, content_type="text/plain")
+
+
 class RequestSizeLimitMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -47,15 +52,15 @@ class RequestSizeLimitMiddleware:
         transfer_encoding = request.META.get("HTTP_TRANSFER_ENCODING")
         if transfer_encoding is not None:
             if length:
-                return HttpResponse("Invalid request framing.", status=400, content_type="text/plain")
+                return invalid_request_framing(request, "Invalid request framing.", 400)
             # Django WSGI does not expose chunked request bodies to its parsers.
-            return HttpResponse("Content-Length is required.", status=411, content_type="text/plain")
+            return invalid_request_framing(request, "Content-Length is required.", 411)
         if not length:
             if request.method in BODY_METHODS and request.content_type:
-                return HttpResponse("Content-Length is required.", status=411, content_type="text/plain")
+                return invalid_request_framing(request, "Content-Length is required.", 411)
             return self.get_response(request)
         if not length.isascii() or not length.isdecimal():
-            return HttpResponse("Invalid Content-Length.", status=400, content_type="text/plain")
+            return invalid_request_framing(request, "Invalid Content-Length.", 400)
         # Bound int conversion, even for extremely long values containing only digits.
         if len(length) > 20:
             return request_too_large(request)
@@ -116,11 +121,21 @@ class AbsoluteSessionTimeoutMiddleware:
 
 
 class NoStoreForLoggedInUsersMiddleware:
+    SENSITIVE_PATHS = (
+        "/accounts/login/",
+        "/accounts/register/",
+        "/accounts/password/",
+    )
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         response = self.get_response(request)
-        if request.user.is_authenticated:
-            add_never_cache_headers(response)   # Cache-Control: max-age=0, no-cache, no-store, must-revalidate, private
+
+        is_sensitive_page = request.path_info.startswith(self.SENSITIVE_PATHS)
+
+        if request.user.is_authenticated or is_sensitive_page:
+            add_never_cache_headers(response)
+
         return response

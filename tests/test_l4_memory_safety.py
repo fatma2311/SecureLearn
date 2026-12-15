@@ -16,6 +16,7 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import tag
 from django.urls import reverse
 
 from courses.models import Course, Material
@@ -283,6 +284,7 @@ class CExerciseTests(unittest.TestCase):
                 self.assertIn("ERROR SUMMARY: 0 errors", result.stderr)
                 self.assertIn("All heap blocks were freed -- no leaks are possible", result.stderr)
 
+    @tag("standalone_c_harness")
     def test_m2_c_test_runner_passes(self):
         """M2-L4-07: run_tests.sh returns 0 only if every secure assertion passed."""
         result = subprocess.run([str(C_DIR / "run_tests.sh")], capture_output=True, text=True, timeout=600)

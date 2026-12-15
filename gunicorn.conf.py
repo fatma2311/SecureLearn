@@ -7,14 +7,24 @@ from pathlib import Path
 
 from config.secure_logging import gunicorn_log_config
 
-bind = "127.0.0.1:8443"
-certfile = "certs/localhost.crt"      # self-signed certificate (see README.txt)
-keyfile = "certs/localhost.key"
+proxy_socket = os.environ.get("SECURELEARN_PROXY_SOCKET", "")
+if proxy_socket:
+    bind = f"unix:{proxy_socket}"
+    certfile = keyfile = None  # TLS terminates at the peer on the protected socket.
+    secure_scheme_headers = {"X-FORWARDED-PROTO": "https"}
+else:
+    bind = "127.0.0.1:8443"
+    certfile = "certs/localhost.crt"
+    keyfile = "certs/localhost.key"
+    secure_scheme_headers = {}
+forwarded_allow_ips = ""
+forwarder_headers = ""
+
 
 workers = 3                  # fixed number of worker processes: bounded CPU and memory
-timeout = 30                 # a request that takes longer than 30 s is killed (execution timeout)
+timeout = 30                 # 15 s ClamAV + up to 5 s PDF validation + app/DB work
 graceful_timeout = 10
-keepalive = 5                # idle keep-alive connections are closed after 5 s (slow-client / Slowloris)
+keepalive = 5                # applies only to workers supporting persistent connections
 max_requests = 1000          # recycle workers regularly: limits the effect of any memory leak
 max_requests_jitter = 100
 limit_request_line = 4094    # maximum URL length (bytes)
@@ -35,3 +45,13 @@ logconfig_dict = {
     "root": {"handlers": ["gunicorn_error"], "level": "WARNING"},
     **gunicorn_log_config(log_dir),
 }
+
+
+def on_starting(server):
+    from config.startup import StartupRejected, validate_startup
+
+    try:
+        validate_startup(server.cfg)
+    except StartupRejected as error:
+        server.log.critical(str(error), extra={"event_type": "startup_rejected", "category": "security"})
+        raise SystemExit(1) from None

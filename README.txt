@@ -13,6 +13,7 @@ Django 6.1.4, Google Chrome / Firefox.
 
 ---------------------------------------------------------------------------
 1. DEMONSTRATION ACCOUNTS (fictional)
+
 ---------------------------------------------------------------------------
 Generate the demo accounts only on a disposable installation as described in section 2.6.
 The command generates a separate password for each account and a separate TOTP seed for
@@ -32,9 +33,9 @@ the optional demo_totp command still requires DEMO_TOOLS_ENABLED=True. Keep its 
 out of logs, screenshots, and evidence. Keep older seeded databases isolated or retire
 them through the team's approved procedure.
 
-Demo data: CSS404 Secure Programming and CSS301 Database Systems (dr.sara), MTH201 Discrete
-Mathematics (dr.omar, only 2 seats); 3 PDF materials; 4 assignments; student.mona has a graded
-submission.
+Demo data includes CSS404 Secure Programming, CSS301 Database Systems, and MTH201
+Discrete Mathematics. It provides PDF materials, assignments, and a graded submission.
+
 
 ---------------------------------------------------------------------------
 2. INSTALLATION (Ubuntu / WSL2)
@@ -209,19 +210,20 @@ least-privilege features of Lecture 7.
 ---------------------------------------------------------------------------
 3. RUNNING
 ---------------------------------------------------------------------------
-    As the Django service account, run the required pre-start check and resolve any errors:
+    As the Django service account, run the pre-start checks:
       python manage.py check
-    A production startup must also require a successful deployment pre-start check:
-      python manage.py check --deploy
-    Stop on a nonzero result. This check rejects unsafe demo settings, known signing
-    and database password placeholders, and malformed or placeholder encryption keys.
-    Gunicorn does not invoke this check automatically. Coordinate enforcement in the
-    production launcher with Member 1 and key settings with Member 4.
+      python manage.py check --deploy   # for production
+    Use the bundled Gunicorn configuration for deployment. Gunicorn checks the
+    configuration and migration state before opening listeners, and verifies that
+    the configured blind-index key matches this database. Production mode is the
+    default and requires TLS enforcement, secure cookies, DEBUG disabled, a
+    production scanner, and valid production keys and database configuration.
 
-    gunicorn -c gunicorn.conf.py config.wsgi
-    Open https://localhost:8443/ after verifying the local certificate. Gunicorn binds
-    to 127.0.0.1:8443 by default. Start from the repository root with .venv active for
-    the configured relative certificate and key paths.
+    To run a disposable local demo explicitly:
+      SECURELEARN_DEPLOYMENT_MODE=demo gunicorn -c gunicorn.conf.py config.wsgi
+    Open https://localhost:8443/ after verifying the local certificate. Gunicorn
+    binds to 127.0.0.1:8443 by default. Run from the repository root with .venv
+    active for the configured relative certificate and key paths.
 
 gunicorn.conf.py sets HTTPS, 3 workers, a 30 s worker timeout, header limits and umask 077.
 ClamAV has a 15 s subprocess deadline, including database loading. PDF validation may
@@ -257,35 +259,45 @@ Use Gunicorn.
     closes the connection after an early rejection. Chrome then reports
     ERR_CONNECTION_ABORTED, including in a plaintext WSGI control. The application
     still rejects the request before reading the body, and no upload is retained.
-    Keep the application limits in place. Member 1 must verify a browser-visible
-    HTTP 413 through the intended reverse proxy before deployment. See
+    Keep the application limits in place. The Phase 2D loopback Nginx deployment
+    returned a readable HTTPS 413 to Chrome for a streaming multipart upload.
+    A separate Expect: 100-continue request received the final 413 before sending
+    its body. Repeat these checks on the intended production ingress. The earlier
+    direct-Gunicorn diagnosis is preserved in
     docs/member3/security-testing/evidence/m3-19-diagnostic.txt.
     Send a valid decimal Content-Length for requests with a body. The WSGI application
     returns HTTP 411 for unnormalized chunked requests and HTTP 400 for malformed or
     conflicting framing. Bodyless requests can omit Content-Length.
 
-    In production, keep Gunicorn on a private listener behind a proxy or load balancer.
-    The bundled Gunicorn configuration uses TLS. If the proxy terminates TLS and
-    forwards HTTP, coordinate trusted proxy headers and Django HTTPS/CSRF settings with
-    Members 1 and 4. The current Django settings do not configure SECURE_PROXY_SSL_HEADER.
-    Verify redirects and secure cookies on the integrated setup.
-    Configure the proxy to enforce actual body size during intake, with an 11 MiB
-    ceiling and a 1 MiB default outside the two coursework upload routes. Enable bounded
-    request buffering and provision private proxy spool capacity. Forward a validated
-    Content-Length with no Transfer-Encoding, or reject the request at the edge.
-    Set finite client header and body read timeouts plus an overall upload deadline;
-    an inactivity timeout alone does not bound a slow upload. Give the upstream response
-    timeout enough time for the 30 s Gunicorn worker budget, including the 15 s ClamAV
-    and up to 5 s PDF deadlines. Tune buffering, timeout and concurrency settings under
-    realistic upload load and coordinate shared middleware and proxy settings with Member 1.
+3.3 Reverse proxy and resource budgets
 
-3.3 Concurrency and capacity
+    Keep Gunicorn on a private listener behind the TLS proxy. The loopback reference
+    in deploy/securelearn-nginx.conf.example is an unprivileged example. Provision a
+    service-owned 0700 directory, plus 0700 body and proxy subdirectories. Place
+    localhost.crt and localhost.key in that directory and set the key mode to 0600.
+    Substitute the directory for @RUN_DIR@ in the example and validate it with
+    nginx -t. Launch Gunicorn with SECURELEARN_PROXY_SOCKET set in the service
+    process environment to the absolute gunicorn.sock path in that directory.
+    In this mode the protected Unix socket is the only Gunicorn listener and
+    Nginx terminates TLS on 127.0.0.1:8446. Run both as the dedicated service account
+    for this example. A production service with separate OS identities needs its
+    own reviewed private socket access policy.
 
-    The student and instructor course dashboards display 15 rows per page. The student
-    assignment preview shows at most 10 rows and the grading queue at most 20.
-    My grades shows 20 submissions per page, including historical download links.
-    Page-number navigation still uses database counts and offsets. Monitor query latency
-    as the catalog, enrollments, and grade history grow.
+    Nginx replaces forwarding information with its own TLS scheme and validated
+    connection address. It drops inbound generic forwarding headers. The app
+    accepts the dedicated client-IP header only on the configured Unix transport.
+    Keep the proxy listener and trusted host setup aligned with Django's allowed hosts.
+
+    The edge uses an 11 MiB cap for the coursework upload routes and 1 MiB
+    elsewhere. Django also enforces the 1 MiB limit for non-coursework request types
+    on those routes, and the 10 MiB per-file limit. The reference buffers requests
+    before forwarding, with a 64 KiB in-memory threshold and at most four concurrent
+    admitted requests. Provision private spool disk for up to 44 MiB of request
+    bodies plus overhead. Configure separate end-to-end deadlines and admission
+    controls at production ingress. The reference's header and body timers bound
+    inactivity, and its 35 s upstream read timeout accommodates the 30 s Gunicorn
+    worker budget. Verify HTTPS, CSRF, client-IP handling, and browser-visible
+    rejection on the actual deployment proxy.
 
     The default three synchronous Gunicorn workers can process at most three requests
     at once per instance. Size admission and queues across all instances, including
@@ -446,8 +458,14 @@ PY
     OWASP ZAP 2.16 against https://127.0.0.1:8443/ (see 04_Security_Testing_Report.pdf)   # DAST
     python3 security/demos/tempfile_demo.py   # Lecture 7 temp-file / symlink demo
 .github/workflows/security.yml defines the hosted checks for pushes and pull requests.
-Its full-suite Django step includes the C exercise. The listed OWASP ZAP and standalone
-commands can be run separately. Record hosted outcomes after an integrated run.
+It provisions isolated PostgreSQL databases, runner-only test keys and private storage,
+then checks migrations and collects assets. The two Django invocations together run all
+methods, with the standalone C harness wrapper selected in its own step. CI uses the
+versions in requirements-security.txt, in a separate environment from application
+dependencies. The local Phase 2D suite passed 325 methods (312 application, 13 C tests
+and tool checks) and a separate run of the standalone C harness. The CI-equivalent local
+rehearsal verified PostgreSQL provisioning, migrations, static files and disjoint test
+selection. Record hosted outcomes after an integrated run.
 
 Useful management commands:
     python manage.py generate_key        new AES-256 key

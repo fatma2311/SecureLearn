@@ -1,7 +1,8 @@
-# DevSecOps pipeline (Lecture 5): every push runs SAST, SCA and the security test suite.
-# A finding of medium/high severity, a vulnerable dependency or a failing test blocks the change.
+# DevSecOps pipeline (Lecture 5). Both push and pull request checks run the same gates.
 name: security-checks
 on: [push, pull_request]
+permissions:
+  contents: read
 
 jobs:
   security:
@@ -10,44 +11,93 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: securelearn_app
-          POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: securelearn
+          POSTGRES_USER: css404_ci_bootstrap
+          POSTGRES_PASSWORD: css404-ci-bootstrap-only
+          POSTGRES_DB: postgres
         ports: ["5432:5432"]
-        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DJANGO_SECRET_KEY: ci-only-not-a-real-secret-key-0123456789abcdefghijklmnop
-      DB_PASSWORD: ci-only-password
-      FIELD_ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      DB_NAME: securelearn
+      DB_USER: securelearn_app
+      DB_HOST: 127.0.0.1
       MALWARE_SCAN_MODE: demo
       CLAMSCAN_PATH: /usr/bin/clamscan
       CLAMSCAN_DATABASE: security/clamav/eicar_test.ndb
       USE_HTTPS_REDIRECT: "False"
+      SECURELEARN_REQUIRE_C_TESTS: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install system tools
-        run: sudo apt-get update && sudo apt-get install -y clamav valgrind
-      - name: Install dependencies (hash-checked)
-        run: pip install --require-hashes -r requirements.txt && pip install bandit semgrep pip-audit
-      - name: SAST - Bandit (fail on medium or high)
-        run: bandit -ll -r accounts courses assignments security config
-      - name: SAST - Semgrep (project rules)
-        run: semgrep scan --config security/semgrep_rules.yml --error --metrics off .
-      - name: SCA - pip-audit
-        run: pip-audit -r requirements.txt --require-hashes
-      - name: Provision private storage for Django
+        run: sudo apt-get update && sudo apt-get install -y build-essential clamav postgresql-client valgrind
+      - name: Install hash-locked application dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+      - name: Install pinned security tools separately
+        run: |
+          python -m venv "$RUNNER_TEMP/securelearn-scanners"
+          "$RUNNER_TEMP/securelearn-scanners/bin/python" -m pip install -r requirements-security.txt
+          "$RUNNER_TEMP/securelearn-scanners/bin/python" -m pip check
+      - name: SAST with Bandit
+        run: '"$RUNNER_TEMP/securelearn-scanners/bin/bandit" -ll -r accounts courses assignments security config'
+      - name: SAST with Semgrep
+        run: '"$RUNNER_TEMP/securelearn-scanners/bin/semgrep" scan --config security/semgrep_rules.yml --error --metrics off .'
+      - name: Dependency audit
+        run: '"$RUNNER_TEMP/securelearn-scanners/bin/pip-audit" -r requirements.txt --require-hashes'
+      - name: Provision disposable storage, keys, and PostgreSQL databases
         shell: bash
+        env:
+          PGPASSWORD: css404-ci-bootstrap-only
         run: |
           umask 077
           storage_root="$(mktemp -d "${RUNNER_TEMP}/securelearn-private.XXXXXXXX")"
-          mkdir -m 700 "$storage_root/tmp"
-          printf 'PRIVATE_STORAGE_ROOT=%s\n' "$storage_root" >> "$GITHUB_ENV"
-          blind_index_key="$(python -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
-          printf 'NATIONAL_ID_BLIND_INDEX_KEY=%s\n' "$blind_index_key" >> "$GITHUB_ENV"
-      - name: Django system checks
-        run: python manage.py check
-      - name: Security test suite (includes the C exercise)
-        run: python manage.py test tests -v 2
+          mkdir -m 700 "$storage_root/tmp" "$storage_root/logs"
+          db_password="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export SECURELEARN_CI_DB_PASSWORD="$db_password"
+          printf '::add-mask::%s\n' "$db_password"
+          psql -X -h "$DB_HOST" -U css404_ci_bootstrap -d postgres --set ON_ERROR_STOP=1 <<'SQL'
+          \getenv app_password SECURELEARN_CI_DB_PASSWORD
+          CREATE ROLE securelearn_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
+            PASSWORD :'app_password';
+          CREATE DATABASE securelearn OWNER securelearn_app;
+          CREATE DATABASE test_securelearn OWNER securelearn_app;
+          SQL
+          export SECURELEARN_CI_STORAGE="$storage_root"
+          python - <<'PY'
+          import base64
+          import os
+          import secrets
+          from pathlib import Path
+
+          def key():
+              return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
+
+          root = Path(os.environ["SECURELEARN_CI_STORAGE"])
+          values = {
+              "DJANGO_SECRET_KEY": secrets.token_urlsafe(64),
+              "FIELD_ENCRYPTION_KEYS": "1:" + key(),
+              "NATIONAL_ID_BLIND_INDEX_KEY": key(),
+              "DB_PASSWORD": os.environ["SECURELEARN_CI_DB_PASSWORD"],
+              "PRIVATE_STORAGE_ROOT": str(root),
+              "SECURELEARN_LOG_DIR": str(root / "logs"),
+          }
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              for name, value in values.items():
+                  if name.endswith(("KEY", "KEYS")):
+                      print(f"::add-mask::{value}")
+                  print(f"{name}={value}", file=output)
+          PY
+      - name: Django checks, database migrations, and static assets
+        run: |
+          python -m pip check
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py migrate --noinput
+          python manage.py migrate --check
+          python manage.py collectstatic --noinput
+      - name: Django application and individual C tests
+        run: python manage.py test tests --keepdb --exclude-tag standalone_c_harness -v 2
+      - name: Standalone C verification harness
+        run: python manage.py test tests --tag standalone_c_harness -v 2

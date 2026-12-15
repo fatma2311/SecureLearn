@@ -9,8 +9,13 @@ reach the User model, so a forged POST with role=admin or is_superuser=1 has no 
 """
 from django import forms
 from django.contrib.auth import password_validation
+from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
+from django.contrib.auth.hashers import check_password
+from django.db import transaction
+from django.views.decorators.debug import sensitive_variables
 
 from security import validators as v
+from security.crypto import DecryptionError
 
 from .models import User
 
@@ -25,18 +30,34 @@ def text_input(pattern=None, maxlength=None, **extra):
     return forms.TextInput(attrs=attrs)
 
 
+class PersonNameField(forms.CharField):
+    def clean(self, value):
+        value = super().clean(value)
+        if value:
+            return v.normalize_person_name(value)
+        return value
+
+
+class NationalIDInput(forms.TextInput):
+    def format_value(self, value):
+        return None  # Avoid rendering submitted IDs on rejected registration forms.
+
+
 class RegistrationForm(forms.Form):
     ACCOUNT_TYPES = [(User.ROLE_STUDENT, "Student"), (User.ROLE_INSTRUCTOR, "Instructor (needs admin approval)")]
 
     username = forms.CharField(max_length=30, validators=[v.validate_username],
                                widget=text_input(v.USERNAME_PATTERN, 30, autocomplete="username"))
-    first_name = forms.CharField(max_length=50, validators=[v.validate_person_name, v.max_bytes_validator(100)])
-    last_name = forms.CharField(max_length=50, validators=[v.validate_person_name, v.max_bytes_validator(100)])
+    first_name = PersonNameField()
+    last_name = PersonNameField()
     email = forms.EmailField(max_length=254)
     account_type = forms.ChoiceField(choices=ACCOUNT_TYPES)      # allow list: admin is not a choice
     national_id = forms.CharField(label="National ID (fictional, 14 digits)", max_length=14,
                                   validators=[v.validate_national_id],
-                                  widget=text_input(v.NATIONAL_ID_PATTERN, 14, inputmode="numeric"))
+                                  widget=NationalIDInput(attrs={
+                                      "pattern": v.NATIONAL_ID_PATTERN.strip("^$"),
+                                      "maxlength": 14, "inputmode": "numeric", "autocomplete": "off",
+                                  }))
     phone = forms.CharField(required=False, max_length=16, validators=[v.validate_phone],
                             widget=text_input(v.PHONE_PATTERN, 16, inputmode="tel"))
     password1 = forms.CharField(label="Password", max_length=128, strip=False,
@@ -51,7 +72,7 @@ class RegistrationForm(forms.Form):
         return username
 
     def clean_email(self):
-        email = self.cleaned_data["email"].lower()
+        email = v.normalize_account_email(self.cleaned_data["email"])
         if User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError("An account with this e-mail already exists.")
         return email
@@ -71,6 +92,7 @@ class RegistrationForm(forms.Form):
                 self.add_error("password1", error)
         return cleaned
 
+    @sensitive_variables()
     def save(self):
         data = self.cleaned_data
         user = User(
@@ -108,6 +130,8 @@ class PasswordConfirmForm(forms.Form):
 
 
 class ProfileForm(forms.ModelForm):
+    first_name = forms.CharField(required=False, strip=False)
+    last_name = forms.CharField(required=False, strip=False)
     phone = forms.CharField(required=False, max_length=16, validators=[v.validate_phone],
                             widget=text_input(v.PHONE_PATTERN, 16, inputmode="tel"))
 
@@ -117,20 +141,99 @@ class ProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["first_name"].validators += [v.validate_person_name]
-        self.fields["last_name"].validators += [v.validate_person_name]
-        self.fields["email"].required = True
-        self.fields["phone"].initial = self.instance.get_phone()
+        self._original_profile = {field: getattr(self.instance, field) for field in self.Meta.fields}
+        try:
+            self._original_phone = self.instance.get_phone()
+        except DecryptionError:
+            # A blank rendered for unreadable data must not erase the stored ciphertext.
+            self._original_phone = ""
+        self._prepared_phone_ciphertext = None
+        self._profile_saved = False
+        self.fields["email"].required = not self.is_bound or self.add_prefix("email") in self.data
+        self.fields["phone"].initial = self._original_phone
+
+    def _clean_name(self, field):
+        value = self.cleaned_data[field]
+        original = self._original_profile[field]
+        if self.add_prefix(field) not in self.data or value == original:
+            return original
+        return v.normalize_person_name(value)
+
+    def clean_first_name(self):
+        return self._clean_name("first_name")
+
+    def clean_last_name(self):
+        return self._clean_name("last_name")
 
     def clean_email(self):
-        email = self.cleaned_data["email"].lower()
+        if self.add_prefix("email") not in self.data:
+            return self._original_profile["email"]
+        email = v.normalize_account_email(self.cleaned_data["email"])
         if User.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError("An account with this e-mail already exists.")
         return email
 
     def save(self, commit=True):
         user = super().save(commit=False)
-        user.set_phone(self.cleaned_data.get("phone", ""))
-        if commit:
-            user.save()
+        if self._profile_saved:
+            return user
+        update_fields = [
+            field for field, original in self._original_profile.items()
+            if self.cleaned_data[field] != original
+        ]
+        phone = self.cleaned_data["phone"]
+        if self.add_prefix("phone") in self.data and phone != self._original_phone:
+            if self._prepared_phone_ciphertext is None:
+                user.set_phone(phone)
+                self._prepared_phone_ciphertext = user.phone_encrypted
+            else:
+                user.phone_encrypted = self._prepared_phone_ciphertext
+            update_fields.append("phone_encrypted")
+        if commit and update_fields:
+            user.save(update_fields=update_fields)
+            self._profile_saved = True
         return user
+
+
+class PasswordStateChanged(Exception):
+    """The credential or security state changed during form validation."""
+
+
+class SelectivePasswordSave:
+    reset_state_fields = ()
+
+    def __init__(self, user, *args, **kwargs):
+        fields = ("password", "security_version", *self.reset_state_fields)
+        self._password_state = {field: getattr(user, field) for field in fields}
+        super().__init__(user, *args, **kwargs)
+
+    @sensitive_variables()
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if commit:
+            alias = user._state.db
+            version = self._password_state["security_version"] + 1
+            with transaction.atomic(using=alias):
+                changed = User.objects.using(alias).filter(
+                    pk=user.pk, is_active=True, **self._password_state,
+                ).update(password=user.password, security_version=version)
+                if not changed:
+                    raise PasswordStateChanged()
+                password_validation.password_changed(self.cleaned_data["new_password1"], user)
+                user._password = None
+                user.security_version = version
+        return user
+
+
+class SecurePasswordChangeForm(SelectivePasswordSave, PasswordChangeForm):
+    @sensitive_variables()
+    def clean_old_password(self):
+        old_password = self.cleaned_data["old_password"]
+        if not check_password(old_password, self._password_state["password"]):
+            raise forms.ValidationError(self.error_messages["password_incorrect"], code="password_incorrect")
+        return old_password
+
+
+class SecureSetPasswordForm(SelectivePasswordSave, SetPasswordForm):
+    # Django's reset token also incorporates these fields.
+    reset_state_fields = ("email", "last_login")

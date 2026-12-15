@@ -15,7 +15,7 @@
       <td>{{ course.instructor.get_full_name }}</td>
       <td>{{ course.student_count }} / {{ course.max_students }}</td>
       <td>{% if user.is_student %}
-            {% if course.id in enrolled_ids %}Enrolled
+            {% if course.is_enrolled %}Enrolled
             {% elif course.student_count < course.max_students %}
               <form method="post" action="{% url 'courses:enroll' course.id %}" class="inline">
                 {% csrf_token %}<button type="submit">Enroll</button></form>

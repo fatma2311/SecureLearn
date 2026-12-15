@@ -1,0 +1,12 @@
+# Example for the service account and installation path in README.txt.
+/home/securelearn/SecureLearn/logs/app.log /home/securelearn/SecureLearn/logs/access.log /home/securelearn/SecureLearn/logs/gunicorn.log {
+    daily
+    maxsize 10M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su securelearn securelearn
+    create 0600 securelearn securelearn
+}

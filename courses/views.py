@@ -6,21 +6,35 @@ Every view starts with an access check:
   course.can_manage / can_view   -> whether THIS user may touch THIS course (object level;
                                     stops users from changing an id in the URL, also called IDOR)
 """
+from contextlib import nullcontext
+
 from django.contrib import messages
-from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import deny, role_required
 from accounts.models import User
 from assignments.models import Assignment, Submission
+from assignments.writes import (
+    assignments_for_update, lock_managed_course, materials_for_update, submissions_for_update,
+)
 from security.events import log_event
-from security.files import FileRejected, IntegrityFailure, delete_stored, read_verified, store_upload
+from security.private_storage import UnsafeStorage, logger as storage_logger
+from security.files import (
+    FileRejected, IntegrityFailure, delete_files_on_commit, file_write, private_storage_lock,
+    read_verified, staged_upload,
+)
 from security.helpers import file_download_response, paginate
 
+from .enrollment import EnrollmentRejected, add_enrollments, courses_for_update, remove_enrollment
 from .forms import CourseForm, MaterialUploadForm, SearchForm
 from .models import Course, Enrollment, Material
+from .queries import course_related_count
 
 STUDENT, INSTRUCTOR, ADMIN = User.ROLE_STUDENT, User.ROLE_INSTRUCTOR, User.ROLE_ADMIN
 
@@ -34,19 +48,21 @@ def search_courses(query):
     courses = Course.objects.filter(is_published=True).select_related("instructor")
     if query:
         courses = courses.filter(Q(code__icontains=query) | Q(title__icontains=query))
-    return courses.annotate(student_count=Count("enrollments")).order_by("code")   # stable order for paging
+    return courses.annotate(student_count=course_related_count(Enrollment)).order_by("code")
 
 
 # ------------------------------------------------------------------ students
 @role_required(STUDENT)
 def student_dashboard(request):
-    enrollments = Enrollment.objects.filter(student=request.user).select_related("course")
-    course_ids = [e.course_id for e in enrollments]
-    upcoming = (Assignment.objects.filter(course_id__in=course_ids)
-                .select_related("course").order_by("due_at")[:10])
-    submitted_ids = set(Submission.objects.filter(student=request.user).values_list("assignment_id", flat=True))
-    return render(request, "student/dashboard.html",
-                  {"enrollments": enrollments, "upcoming": upcoming, "submitted_ids": submitted_ids})
+    enrollments = Enrollment.objects.filter(student=request.user)
+    own_submissions = Submission.objects.filter(student=request.user, assignment_id=OuterRef("pk"))
+    upcoming = (
+        Assignment.objects.filter(course_id__in=enrollments.values("course_id"))
+        .annotate(is_submitted=Exists(own_submissions))
+        .select_related("course").order_by("due_at", "pk")[:10]
+    )
+    courses_page = paginate(request, enrollments.select_related("course").order_by("-enrolled_at", "-pk"), 15)
+    return render(request, "student/dashboard.html", {"page": courses_page, "upcoming": upcoming})
 
 
 @role_required(STUDENT, INSTRUCTOR, ADMIN)
@@ -58,10 +74,12 @@ def catalog(request):
             query = form.cleaned_data["q"]
         else:
             log_event(request, "invalid_input", "rejected search text")
-    page = paginate(request, search_courses(query), per_page=10)
-    enrolled_ids = set(Enrollment.objects.filter(student=request.user).values_list("course_id", flat=True))
-    return render(request, "student/catalog.html",
-                  {"form": form, "page": page, "query": query, "enrolled_ids": enrolled_ids})
+    courses = search_courses(query)
+    if request.user.is_student:
+        own_enrollment = Enrollment.objects.filter(student=request.user, course_id=OuterRef("pk"))
+        courses = courses.annotate(is_enrolled=Exists(own_enrollment))
+    page = paginate(request, courses, per_page=10)
+    return render(request, "student/catalog.html", {"form": form, "page": page, "query": query})
 
 
 @role_required(STUDENT, INSTRUCTOR, ADMIN)
@@ -84,47 +102,63 @@ def course_detail(request, course_id):
 @require_POST
 @role_required(STUDENT)
 def enroll(request, course_id):
-    # select_for_update locks the course row, so two students cannot take the last seat at the
-    # same moment (a check-then-act race condition, the database version of TOCTOU).
-    with transaction.atomic():
-        course = get_object_or_404(Course.objects.select_for_update(), pk=course_id, is_published=True)
-        if course.seats_left() <= 0:
-            messages.error(request, "This course is full.")
-            return redirect("courses:course_detail", course_id=course.id)
-        try:
-            Enrollment.objects.create(student=request.user, course=course)
-        except IntegrityError:
+    try:
+        created, _ = add_enrollments([(request.user.pk, course_id)], require_published=True)
+    except Course.DoesNotExist as error:
+        raise Http404 from error
+    except EnrollmentRejected as error:
+        messages.error(request, str(error))
+    else:
+        if created:
+            code = Course.objects.filter(pk=course_id).values_list("code", flat=True).first()
+            label = code or f"course {course_id}"
+            log_event(request, "enrollment_changed", f"enrolled in {label}")
+            messages.success(request, f"You are now enrolled in {label}.")
+        else:
             messages.info(request, "You are already enrolled.")
-            return redirect("courses:course_detail", course_id=course.id)
-    log_event(request, "enrollment_changed", f"enrolled in {course.code}")
-    messages.success(request, f"You are now enrolled in {course.code}.")
-    return redirect("courses:course_detail", course_id=course.id)
+    return redirect("courses:course_detail", course_id=course_id)
 
 
 @require_POST
 @role_required(STUDENT)
 def unenroll(request, course_id):
     course = get_object_or_404(Course, pk=course_id)
-    deleted, _ = Enrollment.objects.filter(student=request.user, course=course).delete()
+    try:
+        deleted = remove_enrollment(course_id, request.user.pk)
+    except Course.DoesNotExist as error:
+        raise Http404 from error
     if deleted:
         log_event(request, "enrollment_changed", f"left {course.code}")
         messages.success(request, f"You left {course.code}.")
     return redirect("courses:student_dashboard")
 
 
-@role_required(STUDENT, INSTRUCTOR, ADMIN)
+@login_required
 def material_download(request, material_id):
-    material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
-    # Authorization BEFORE touching the file system (Lecture 7)
-    if not material.course.can_view_content(request.user):
-        deny(request, f"download of material {material_id} without access")
+    user = request.user
+    materials = Material.objects.select_related("course")
+    if user.is_student:
+        # Check publication and enrollment in the same database statement.
+        enrollment = Enrollment.objects.filter(course_id=OuterRef("course_id"), student_id=user.pk)
+        materials = materials.annotate(student_enrolled=Exists(enrollment))
+    material = materials.filter(pk=material_id).first()
+    if material is None:
+        raise Http404
+
+    course = material.course
+    allowed = course.can_manage(user) or (user.is_student and course.is_published and material.student_enrolled)
+    if not user.is_active or not allowed:
+        log_event(request, "access_denied", f"download of material {material_id} without access")
+        raise Http404
     try:
         data = read_verified("materials", material.stored_name, material.sha256)
     except IntegrityFailure:
         log_event(request, "integrity_failed", f"material {material_id} hash mismatch")
         messages.error(request, "This file failed an integrity check and cannot be downloaded.")
         return redirect("courses:course_detail", course_id=material.course_id)
-    except FileNotFoundError:
+    except (FileNotFoundError, UnsafeStorage) as error:
+        if isinstance(error, UnsafeStorage):
+            storage_logger.error("Private download refused: %s", error)
         messages.error(request, "The file is not available.")
         return redirect("courses:course_detail", course_id=material.course_id)
     log_event(request, "file_downloaded", f"material {material_id}")
@@ -134,12 +168,15 @@ def material_download(request, material_id):
 # ------------------------------------------------------------------ instructors
 @role_required(INSTRUCTOR)
 def instructor_dashboard(request):
-    courses = (Course.objects.filter(instructor=request.user)
-               .annotate(student_count=Count("enrollments", distinct=True),
-                         assignment_count=Count("assignments", distinct=True)))
-    to_grade = (Submission.objects.filter(assignment__course__instructor=request.user, grade__isnull=True)
-                .select_related("assignment", "student", "assignment__course")[:20])
-    return render(request, "instructor/dashboard.html", {"courses": courses, "to_grade": to_grade})
+    courses = Course.objects.filter(instructor=request.user).annotate(
+        student_count=course_related_count(Enrollment),
+        assignment_count=course_related_count(Assignment),
+    ).order_by("code")
+    to_grade = (
+        Submission.objects.filter(assignment__course__instructor=request.user, grade__isnull=True)
+        .select_related("assignment__course", "student").order_by("-submitted_at", "-pk")[:20]
+    )
+    return render(request, "instructor/dashboard.html", {"page": paginate(request, courses, 15), "to_grade": to_grade})
 
 
 @role_required(INSTRUCTOR, ADMIN)
@@ -161,20 +198,27 @@ def course_create(request):
 
 @role_required(INSTRUCTOR, ADMIN)
 def course_edit(request, course_id):
-    course = get_object_or_404(Course, pk=course_id)
-    if not course.can_manage(request.user):
-        deny(request, f"edit of course {course_id} by non-owner")
-    form = CourseForm(request.POST or None, instance=course)
-    if request.method == "POST":
-        if form.is_valid():
-            if form.cleaned_data["max_students"] < course.enrollments.count():
+    editing = request.method == "POST"
+    with transaction.atomic() if editing else nullcontext():
+        course = get_object_or_404(courses_for_update() if editing else Course, pk=course_id)
+        authorized = course.can_manage(request.user)
+        original_capacity = course.max_students
+        form = CourseForm(request.POST if editing else None, instance=course)
+        valid_submission = authorized and editing and form.is_valid()
+        if valid_submission:
+            # An already-overfull course may keep or increase its capacity.
+            if form.cleaned_data["max_students"] < min(original_capacity, course.enrollments.count()):
                 form.add_error("max_students", "Cannot be lower than the number of enrolled students.")
             else:
                 form.save()
-                log_event(request, "course_changed", f"updated {course.code}")
-                messages.success(request, "Course updated.")
-                return redirect("courses:course_detail", course_id=course.id)
-        else:
+    if not authorized:
+        deny(request, f"edit of course {course_id} by non-owner")
+    if editing:
+        if not form.errors:
+            log_event(request, "course_changed", f"updated {course.code}")
+            messages.success(request, "Course updated.")
+            return redirect("courses:course_detail", course_id=course.id)
+        if not valid_submission:
             log_event(request, "invalid_input", "course form rejected: " + ",".join(form.errors.keys()))
     return render(request, "instructor/course_form.html", {"form": form, "title": f"Edit {course.code}"})
 
@@ -185,13 +229,19 @@ def course_delete(request, course_id):
     course = get_object_or_404(Course, pk=course_id)
     if not course.can_manage(request.user):
         deny(request, f"delete of course {course_id} by non-owner")
-    # remove the private files first, then the database rows
-    for material in course.materials.all():
-        delete_stored("materials", material.stored_name)
-    for submission in Submission.objects.filter(assignment__course=course):
-        delete_stored("submissions", submission.stored_name)
-    code = course.code
-    course.delete()
+    try:
+        with private_storage_lock(), file_write():
+            course, _ = lock_managed_course(course_id, request.user.pk)
+            assignment_ids = list(assignments_for_update().filter(course=course).values_list("pk", flat=True))
+            submissions = submissions_for_update().filter(assignment_id__in=assignment_ids)
+            materials = materials_for_update().filter(course=course)
+            references = [("submissions", name) for name in submissions.values_list("stored_name", flat=True)]
+            references.extend(("materials", name) for name in materials.values_list("stored_name", flat=True))
+            code = course.code
+            course.delete()
+            delete_files_on_commit(references)
+    except PermissionDenied as error:
+        deny(request, str(error))
     log_event(request, "course_changed", f"deleted {code}")
     messages.success(request, f"Course {code} deleted.")
     return redirect("accounts:dashboard")
@@ -205,15 +255,23 @@ def material_upload(request, course_id):
     form = MaterialUploadForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
         try:
-            stored = store_upload(form.cleaned_data["file"], "materials")
+            with private_storage_lock(), staged_upload(form.cleaned_data["file"], "materials") as staged:
+                with file_write(staged):
+                    course, actor = lock_managed_course(course_id, request.user.pk)
+                    stored = staged.promote()
+                    Material.objects.create(course=course, title=form.cleaned_data["title"],
+                                            uploaded_by=actor, **stored)
+        except UnsafeStorage as error:
+            storage_logger.error("Private material upload refused: %s", error)
+            form.add_error("file", "Private upload storage is unavailable.")
         except FileRejected as error:
             event = "malware_detected" if error.malware else "upload_rejected"
-            log_event(request, event, f"{error} name={form.cleaned_data['file'].name[:80]}")
+            log_event(request, event, "malware detected" if error.malware else "upload validation rejected")
             form.add_error("file", str(error))
+        except PermissionDenied as error:
+            deny(request, str(error))
         else:
-            Material.objects.create(course=course, title=form.cleaned_data["title"],
-                                    uploaded_by=request.user, **stored)
-            log_event(request, "file_uploaded", f"material for {course.code}: {stored['stored_name']}")
+            log_event(request, "file_uploaded", f"material for course {course.pk}")
             messages.success(request, "Material uploaded.")
             return redirect("courses:course_detail", course_id=course.id)
     return render(request, "instructor/material_form.html", {"form": form, "course": course})
@@ -225,8 +283,16 @@ def material_delete(request, material_id):
     material = get_object_or_404(Material.objects.select_related("course"), pk=material_id)
     if not material.course.can_manage(request.user):
         deny(request, f"delete of material {material_id} by non-owner")
-    delete_stored("materials", material.stored_name)
-    material.delete()
+    course_id = material.course_id
+    try:
+        with private_storage_lock(), file_write():
+            course, _ = lock_managed_course(course_id, request.user.pk)
+            material = get_object_or_404(materials_for_update(), pk=material_id, course=course)
+            references = [("materials", material.stored_name)]
+            material.delete()
+            delete_files_on_commit(references)
+    except PermissionDenied as error:
+        deny(request, str(error))
     log_event(request, "file_deleted", f"material {material_id}")
     messages.success(request, "Material deleted.")
-    return redirect("courses:course_detail", course_id=material.course_id)
+    return redirect("courses:course_detail", course_id=course_id)

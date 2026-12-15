@@ -13,6 +13,9 @@ EVENT_TYPES = {
     "login_success": ("audit", "info"),
     "login_failed": ("security", "warning"),
     "login_blocked": ("security", "critical"),
+    "login_attempt": ("security", "info"),       # M4-LOCK-01: password check reserved, result pending
+    "login_password_ok": ("audit", "info"),      # M4-LOCK-01: reserved attempt had the right password
+    "login_mfa_ok": ("audit", "info"),
     "logout": ("audit", "info"),
     "mfa_failed": ("security", "warning"),
     "mfa_enabled": ("audit", "info"),
@@ -26,6 +29,7 @@ EVENT_TYPES = {
     "csrf_failed": ("security", "warning"),
     "rate_limited": ("security", "warning"),
     "request_too_large": ("security", "warning"),
+    "invalid_request_framing": ("security", "warning"),
     "invalid_input": ("security", "info"),
     # files (Lectures 7 and 9)
     "upload_rejected": ("security", "warning"),

@@ -1,20 +1,20 @@
 """Lecture 6 - Secure Authentication and Cryptographic Protection (TC-15 .. TC-21)."""
 import base64
+import io
 import os
 import time
 
 import pyotp
-from cryptography.exceptions import InvalidTag
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import Client, override_settings
 from django.urls import reverse
 
 from accounts.models import User
 from security import crypto
 
-from .base import PASSWORD, SecureLearnTestCase, make_user
+from .base import FIXTURE_NATIONAL_ID, PASSWORD, SecureLearnTestCase, make_user
 
 
 class AuthenticationTests(SecureLearnTestCase):
@@ -75,7 +75,10 @@ class AuthenticationTests(SecureLearnTestCase):
         self.assertRedirects(response, reverse("accounts:mfa_verify"))
         self.assertNotIn("_auth_user_id", self.client.session)          # NOT logged in after the password
 
-        response = self.client.post(reverse("accounts:mfa_verify"), {"code": "000000"})
+        totp, now = pyotp.TOTP(secret), time.time()
+        valid_now = {totp.at(now + drift) for drift in (-60, -30, 0, 30, 60)}
+        wrong = next(f"{n:06d}" for n in range(1000000) if f"{n:06d}" not in valid_now)
+        response = self.client.post(reverse("accounts:mfa_verify"), {"code": wrong})
         self.assertContains(response, "The code is not valid")
         self.assertTrue(self.events("mfa_failed").filter(username="sara").exists())
 
@@ -150,21 +153,27 @@ class AuthenticationTests(SecureLearnTestCase):
             cursor.execute("SELECT national_id_encrypted FROM accounts_user WHERE username = %s", ["mona"])
             stored = cursor.fetchone()[0]
         self.assertTrue(stored.startswith("v1:"))
-        self.assertNotIn("29912310100099", stored)
-        self.assertEqual(crypto.decrypt_text(stored), "29912310100099")
+        self.assertNotIn(FIXTURE_NATIONAL_ID, stored)
+        self.assertEqual(crypto.decrypt_text(stored), FIXTURE_NATIONAL_ID)
         self.assertNotEqual(crypto.encrypt_text("same"), crypto.encrypt_text("same"))   # random nonce
 
         raw = bytearray(base64.urlsafe_b64decode(stored[3:]))
         raw[-1] ^= 1                                                       # flip one bit
-        with self.assertRaises(InvalidTag):
+        with self.assertRaises(crypto.DecryptionError):                    # M4-CRYPTO-06: no raw InvalidTag
             crypto.decrypt_text("v1:" + base64.urlsafe_b64encode(bytes(raw)).decode())
 
         from django.conf import settings
+        blind_index = bytes(self.mona.national_id_blind_index)
         old_keys = settings.FIELD_ENCRYPTION_KEYS
         new_key = base64.urlsafe_b64encode(os.urandom(32)).decode()
         with override_settings(FIELD_ENCRYPTION_KEYS=f"2:{new_key},{old_keys}"):
-            call_command("rotate_keys", stdout=open(os.devnull, "w"))
+            call_command("rotate_keys", stdout=io.StringIO())
             self.mona.refresh_from_db()
             self.assertTrue(self.mona.national_id_encrypted.startswith("v2:"))
+            self.assertEqual(bytes(self.mona.national_id_blind_index), blind_index)
+            duplicate = User(username="rotation.duplicate", role=User.ROLE_INSTRUCTOR)
+            duplicate.set_national_id(FIXTURE_NATIONAL_ID)
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                duplicate.save()
         with override_settings(FIELD_ENCRYPTION_KEYS=f"2:{new_key}"):     # old key destroyed
-            self.assertEqual(self.mona.get_national_id(), "29912310100099")
+            self.assertEqual(self.mona.get_national_id(), FIXTURE_NATIONAL_ID)

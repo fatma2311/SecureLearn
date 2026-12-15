@@ -1,0 +1,29 @@
+SecureLearn Member 3 — sanitized configuration and consistency checks
+Snapshot: aee200a3f2c7330472a7b95d0101e141ea6de0d7
+
+[Preflight and unapplied migration check]
+Verified PostgreSQL 16.16 target: test_securelearn_member3; dedicated restricted role confirmed.
+Python 3.12.3; Django 6.1.4; disposable storage and local EICAR-only scanner mode.
+No unapplied migrations on verified target before execution.
+
+[Django check, makemigrations --check --dry-run, and migrate --check after suite]
+Verified PostgreSQL 16.16 target: test_securelearn_member3; dedicated restricted role confirmed.
+Python 3.12.3; Django 6.1.4; disposable storage and local EICAR-only scanner mode.
+System check identified no issues (0 silenced).
+No changes detected
+No unapplied migrations on verified target after execution.
+
+[pip check]
+No broken requirements found.
+
+[Read-only lock pin comparison]
+17/17 lock pins match the installed distributions for this interpreter.
+requirements.txt SHA-256: 8b5194fdb07d22d4f9aac589bfa2a8578bd92206244f20c6a499f2a916eabd9f
+
+[Initial launcher attempt summary]
+The initial run exited unsuccessfully. The wrapper used an invalid key-version prefix, and its process umask masked a deliberately permissive permissions fixture. Runner summary: 57 tests reached; 1 failure, 19 errors. The final run used a numeric ephemeral key version and a fixture-compatible process umask. No application code or test assertion changed.
+
+[Git whitespace checks]
+git diff --check: exit 0; no diagnostics.
+git diff --cached --check: exit 0; no diagnostics.
+git diff --no-index --check: no whitespace diagnostics on the new report and evidence files.

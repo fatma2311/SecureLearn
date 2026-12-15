@@ -8,7 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 
 from courses.models import Material
-from security.files import FileRejected, check_original_name, safe_private_path, store_upload
+from security.files import FileRejected, check_original_name, read_verified, store_upload
 
 from .base import TEST_STORAGE, SecureLearnTestCase, pdf_upload
 
@@ -57,7 +57,7 @@ class FileHandlingTests(SecureLearnTestCase):
             for bad_stored in ["../../../etc/passwd", "../" + self.material.stored_name, "/etc/passwd",
                                self.material.stored_name + "/../../x"]:
                 with self.assertRaises(FileNotFoundError):
-                    safe_private_path("materials", bad_stored)
+                    read_verified("materials", bad_stored, self.material.sha256)
 
         # even if an attacker changed the database value, the download refuses it
         Material.objects.filter(pk=self.material.pk).update(stored_name="../../../../etc/passwd")
@@ -70,9 +70,9 @@ class FileHandlingTests(SecureLearnTestCase):
         """TC-24: only enrolled students, the owner instructor or an admin may download."""
         url = reverse("courses:material_download", args=[self.material.id])
         self.login_as(self.karim)                                  # not enrolled in CSS404
-        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.login_as(self.omar)                                   # instructor of another course
-        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 404)
         self.login_as(self.mona)                                   # enrolled
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)

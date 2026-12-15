@@ -20,10 +20,11 @@ urlpatterns = [
     path("password/reset/", auth_views.PasswordResetView.as_view(
         template_name="registration/reset_form.html",
         email_template_name="registration/reset_email.txt",
+        subject_template_name="registration/reset_subject.txt",
         success_url=reverse_lazy("accounts:password_reset_done")), name="password_reset"),
     path("password/reset/sent/", auth_views.PasswordResetDoneView.as_view(
         template_name="registration/reset_done.html"), name="password_reset_done"),
-    path("password/reset/<uidb64>/<token>/", auth_views.PasswordResetConfirmView.as_view(
+    path("password/reset/<uidb64>/<token>/", views.SecurePasswordResetConfirmView.as_view(
         template_name="registration/reset_confirm.html",
         success_url=reverse_lazy("accounts:password_reset_complete")), name="password_reset_confirm"),
     path("password/reset/complete/", auth_views.PasswordResetCompleteView.as_view(

@@ -1,0 +1,36 @@
+SecureLearn Member 3 local security scanning evidence
+Scanned source: 71b66504397ea8e1eb42e0d1350ab8a602d3df82 on member-3-validation-files.
+Tooling: separate disposable Python 3.12 virtual environment, installed from official PyPI.
+Scope: defensive scans of the checked-out repository and its committed Python dependency lock.
+The record retains versions, commands, coverage, exit codes, and dispositions. Raw logs, snippets, and local configuration are excluded.
+
+[Semgrep 1.189.0]
+Command: semgrep scan --config security/semgrep_rules.yml --error --metrics off .
+Exit 0. Ran 12 rules on 108 files. Zero findings.
+The scanner considered 166 Git-tracked files. One file exceeded the 1 MB scan size limit: the rendered Chen ERD PNG.
+Both Phase A lock statement files produced no finding under the checked-in rule set.
+
+[Bandit 1.9.4]
+Command: bandit -ll -r accounts courses assignments security config
+Exit 0. Scanned 74 Python files and 4,531 lines. Zero medium- or high-severity findings. No scan errors.
+Supplement: bandit -r accounts courses assignments security config -f json
+Exit 1. Reported seven low-severity findings and no medium or high findings. No scan errors.
+
+[Supplemental Bandit manual review]
+accounts/views.py:192 | B105 | LOW severity, MEDIUM confidence | Baseline authentication code; Member 4 coordination | False positive. The assignment clears a stored MFA secret.
+security/views.py:109 | B105 | LOW severity, MEDIUM confidence | Baseline administrative account action; Member 4 coordination | False positive. The assignment clears a stored MFA secret.
+config/secure_logging.py:32 | B110 | LOW severity, HIGH confidence | Member 3; shared logging | Intentional best-effort fallback. If the fallback stderr write fails, the rate-limited notice is lost. The exception handler avoids recursion.
+security/malware.py:5 | B404 | LOW severity, HIGH confidence | Member 3 | Generic subprocess import warning. The only relevant scan call uses an argument list and a timeout.
+security/malware.py:83 | B603 | LOW severity, HIGH confidence | Member 3 | Expected ClamAV call. The scanner configuration provides an absolute executable, the call uses no shell, and scanner failure or timeout fails closed.
+security/pdf_validation.py:6 | B404 | LOW severity, HIGH confidence | Member 3 | Generic subprocess import warning. The PDF parser worker has a fixed entry point and finite parent timeout.
+security/pdf_validation.py:34 | B603 | LOW severity, HIGH confidence | Member 3 | Expected PDF worker call. The argument list uses no shell, the worker environment is cleared, and the parent enforces a timeout.
+
+[pip-audit 2.10.1]
+Command: pip-audit -r requirements.txt --require-hashes
+Exit 0. The lockfile contained 17 pinned dependencies. No known vulnerabilities reported by the queried advisory data.
+
+[Verification boundaries]
+The configured scans used the local working tree or the committed lockfile. No hosted CI or production deployment was verified.
+Semgrep coverage is limited by the project rules, file eligibility, and scan limits. Bandit coverage is limited to the five named Python directories.
+The advisory result reflects known vulnerabilities in the queried advisory data. No external application target was tested.
+The 191 application tests were not rerun. No findings were suppressed and no rules were disabled.

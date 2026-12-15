@@ -11,6 +11,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from django.utils.csp import CSP
 
+from config.secure_logging import gunicorn_log_config, json_file_handler
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load variables from SecureLearn/.env into os.environ (the .env file is never committed to Git).
@@ -31,23 +33,25 @@ ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").sp
 
 INSTALLED_APPS = [
     # django.contrib.admin is deliberately NOT installed (L5: attack surface reduction).
+    "accounts",                               # takes precedence for createsuperuser
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
-    "accounts",
     "courses",
     "assignments",
     "security",
 ]
 
 MIDDLEWARE = [
-    "security.middleware.RequestSizeLimitMiddleware",           # L9: reject huge requests first
     "django.middleware.security.SecurityMiddleware",            # L8: HSTS, nosniff, HTTPS redirect
-    "whitenoise.middleware.WhiteNoiseMiddleware",               # serves /static/ files (CSS, JS) only
     "django.middleware.csp.ContentSecurityPolicyMiddleware",    # L8: Content Security Policy
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",   # L8: anti-clickjacking
+    # Apply security headers to early rejections. Check size before sessions, CSRF and views.
+    "security.middleware.RequestSizeLimitMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",               # serves /static/ files (CSS, JS) only
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",                # L8: anti-CSRF tokens
@@ -56,7 +60,6 @@ MIDDLEWARE = [
     "security.middleware.NoStoreForLoggedInUsersMiddleware",    # L8: no browser caching of private pages
     # must come AFTER MessageMiddleware: it shows a "session expired" message (bug VULN-01, fixed)
     "security.middleware.AbsoluteSessionTimeoutMiddleware",     # L6: 8-hour absolute session limit
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",   # L8: anti-clickjacking
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -124,6 +127,7 @@ AUTH_PASSWORD_VALIDATORS = [
 # Brute-force protection (our own code in accounts/lockout.py)
 LOGIN_FAILURE_LIMIT = 5          # failures per username + IP
 LOGIN_IP_FAILURE_LIMIT = 20      # failures per IP (credential stuffing across many usernames)
+LOGIN_ACCOUNT_FAILURE_LIMIT = 30 # M4-LOCK-02: failures per account from ALL IPs (distributed guessing)
 LOGIN_LOCKOUT_MINUTES = 15
 
 # MFA (TOTP). The login must be finished within 5 minutes of the password step.
@@ -174,9 +178,9 @@ SECURE_CSP = {
 # --------------------------------------------------------------------------
 # Request size limits (Lectures 4 and 9)
 # --------------------------------------------------------------------------
-MAX_REQUEST_BYTES = 11 * 1024 * 1024          # whole request: 11 MB (our middleware)
+MAX_REQUEST_BYTES = 11 * 1024 * 1024          # multipart material/submission request: 11 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024           # one uploaded file: 10 MB
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1 * 1024 * 1024 # form/JSON body without files: 1 MB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1 * 1024 * 1024 # other request bodies and multipart form data excluding files: 1 MiB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 200
 DATA_UPLOAD_MAX_NUMBER_FILES = 1
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024 # bigger uploads are spooled to a private temp folder
@@ -186,25 +190,31 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024 # bigger uploads are spooled to a 
 # --------------------------------------------------------------------------
 # Outside STATIC/MEDIA URLs: nothing here can be reached by URL, only through our download views.
 PRIVATE_STORAGE_ROOT = Path(os.environ.get("PRIVATE_STORAGE_ROOT", BASE_DIR / "private_storage"))
-PRIVATE_STORAGE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 FILE_UPLOAD_TEMP_DIR = PRIVATE_STORAGE_ROOT / "tmp"
-FILE_UPLOAD_TEMP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+FILE_UPLOAD_HANDLERS = [
+    "django.core.files.uploadhandler.MemoryFileUploadHandler",
+    "security.upload_handlers.PrivateTemporaryUploadHandler",
+]
 FILE_UPLOAD_PERMISSIONS = 0o600
 FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o700
 
-# Malware scanning (Lecture 9). Empty CLAMSCAN_PATH = ClamAV not installed (built-in EICAR check still runs).
+# Malware scanning (Lecture 9). The EICAR-only paths require explicit demo mode.
+MALWARE_SCAN_MODE = os.environ.get("MALWARE_SCAN_MODE", "production")
 CLAMSCAN_PATH = os.environ.get("CLAMSCAN_PATH", "")
 CLAMSCAN_DATABASE = os.environ.get("CLAMSCAN_DATABASE", "")
-CLAMSCAN_TIMEOUT_SECONDS = 60
+CLAMSCAN_TIMEOUT_SECONDS = 15  # Gunicorn: 30 s; PDF worker: up to 5 s
 
 # --------------------------------------------------------------------------
 # Field encryption keys (Lecture 6). Format: "version:base64key,version:base64key"
 # The FIRST key encrypts new data; the others are only used to read old data.
 # --------------------------------------------------------------------------
 FIELD_ENCRYPTION_KEYS = os.environ["FIELD_ENCRYPTION_KEYS"]
+NATIONAL_ID_BLIND_INDEX_KEY = os.environ.get("NATIONAL_ID_BLIND_INDEX_KEY", "")
 
-# Demo helper commands (print current TOTP code). Must be False on a real server.
+# Demo helper commands. Must be False on a real server.
 DEMO_TOOLS_ENABLED = env_bool("DEMO_TOOLS_ENABLED", False)
+SECURELEARN_DEPLOYMENT_MODE = os.environ.get("SECURELEARN_DEPLOYMENT_MODE", "production")
+SECURELEARN_PROXY_SOCKET = os.environ.get("SECURELEARN_PROXY_SOCKET", "")
 
 # --------------------------------------------------------------------------
 # Django REST Framework (Lecture 8: API authentication, authorization, rate limiting)
@@ -242,25 +252,28 @@ TIME_ZONE = "Africa/Cairo"
 USE_I18N = True
 USE_TZ = True
 
-# Password-reset e-mails are printed to the console (no real mail server in this project).
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Deliver local password resets to the private demo outbox, outside application logs.
+EMAIL_BACKEND = "accounts.mail.PrivateOutboxBackend"
 DEFAULT_FROM_EMAIL = "no-reply@securelearn.local"
 
 # --------------------------------------------------------------------------
-# Logging: full error details go to logs/ on the server, never to the user (L3)
+# Metadata-only operational logging. External logrotate manages retention.
 # --------------------------------------------------------------------------
-LOG_DIR = BASE_DIR / "logs"
+LOG_DIR = Path(os.environ.get("SECURELEARN_LOG_DIR", BASE_DIR / "logs"))
 LOG_DIR.mkdir(mode=0o700, exist_ok=True)
+_gunicorn_logs = gunicorn_log_config(LOG_DIR)
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
-    "handlers": {
-        "file": {"class": "logging.FileHandler", "filename": LOG_DIR / "app.log", "formatter": "plain"},
-        "console": {"class": "logging.StreamHandler", "formatter": "plain", "level": "ERROR"},
-    },
+    "formatters": {"json": {"()": "config.secure_logging.SecurityJSONFormatter"}},
+    "filters": {"operational": {"()": "config.secure_logging.OperationalLogFilter"}},
+    "handlers": {"file": json_file_handler(LOG_DIR / "app.log"), **_gunicorn_logs["handlers"]},
+    "root": {"handlers": ["file"], "level": "WARNING"},
     "loggers": {
+        **_gunicorn_logs["loggers"],
+        "django": {"handlers": ["file"], "level": "WARNING", "propagate": False},
         "django.request": {"handlers": ["file"], "level": "ERROR", "propagate": False},
-        "securelearn": {"handlers": ["file", "console"], "level": "INFO", "propagate": False},
+        "django.server": {"handlers": ["file"], "level": "INFO", "propagate": False},
+        "securelearn": {"handlers": ["file"], "level": "INFO", "propagate": False},
     },
 }

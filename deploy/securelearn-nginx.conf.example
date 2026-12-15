@@ -1,0 +1,86 @@
+# Disposable loopback reference deployment. Substitute @RUN_DIR@ with the
+# absolute path to a service-owned mode-0700 directory. Read README section 3.3.
+worker_processes 1;
+pid @RUN_DIR@/nginx.pid;
+error_log @RUN_DIR@/nginx-error.log crit;
+
+events {
+    worker_connections 64;
+}
+
+http {
+    server_tokens off;
+    log_format metadata 'status=$status bytes=$body_bytes_sent duration=$request_time upstream=$upstream_status';
+    access_log @RUN_DIR@/nginx-access.log metadata;
+
+    client_header_timeout 5s;
+    client_body_timeout 5s;
+    send_timeout 10s;
+    keepalive_timeout 5s;
+    client_body_buffer_size 64k;
+    client_body_temp_path @RUN_DIR@/body;
+    proxy_temp_path @RUN_DIR@/proxy;
+    fastcgi_temp_path @RUN_DIR@/fastcgi;
+    uwsgi_temp_path @RUN_DIR@/uwsgi;
+    scgi_temp_path @RUN_DIR@/scgi;
+    limit_conn_zone $server_name zone=securelearn_connections:1m;
+
+    upstream securelearn {
+        server unix:@RUN_DIR@/gunicorn.sock;
+    }
+
+    server {
+        listen 127.0.0.1:8446 ssl;
+        server_name localhost 127.0.0.1;
+        ssl_certificate @RUN_DIR@/localhost.crt;
+        ssl_certificate_key @RUN_DIR@/localhost.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        if ($host !~ ^(localhost|127\.0\.0\.1)$) { return 400; }
+
+        limit_conn securelearn_connections 4;
+        client_max_body_size 1m;
+        lingering_close always;
+        lingering_time 6s;
+        lingering_timeout 2s;
+
+        proxy_request_buffering on;
+        proxy_buffering off;
+        proxy_connect_timeout 3s;
+        proxy_send_timeout 10s;
+        proxy_read_timeout 35s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection close;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-SecureLearn-Client-IP $remote_addr;
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-SSL "";
+        proxy_set_header Forwarded "";
+        proxy_set_header Expect "";
+
+        error_page 413 =413 /_securelearn_request_too_large;
+
+        location ~ ^/(courses/[0-9]+/materials/new|assignments/[0-9]+/submit)/$ {
+            client_max_body_size 11m;
+            proxy_pass http://securelearn;
+        }
+
+        location = /_securelearn_request_too_large {
+            internal;
+            default_type text/plain;
+            add_header Cache-Control "no-store" always;
+            add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy same-origin always;
+            add_header X-Frame-Options DENY always;
+            add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" always;
+            return 413 "Request is too large.\n";
+        }
+
+        location / {
+            proxy_pass http://securelearn;
+        }
+    }
+}

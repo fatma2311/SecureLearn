@@ -12,8 +12,8 @@ from rest_framework import generics, permissions, serializers
 from rest_framework.exceptions import ValidationError
 
 from assignments.models import Submission
-from security.validators import validate_search
 
+from .forms import SearchForm
 from .models import Course, Enrollment
 from .views import search_courses
 
@@ -57,12 +57,10 @@ class CourseListAPI(generics.ListAPIView):
     serializer_class = CourseSerializer
 
     def get_queryset(self):
-        query = self.request.query_params.get("q", "")
-        try:
-            validate_search(query)       # same allow list as the website search
-        except Exception:
-            raise ValidationError({"q": "Search may contain up to 50 letters, digits, spaces, . - ' only."})
-        return search_courses(query)
+        form = SearchForm(self.request.query_params)
+        if not form.is_valid():
+            raise ValidationError(form.errors)
+        return search_courses(form.cleaned_data["q"])
 
 
 class MyEnrollmentsAPI(generics.ListAPIView):

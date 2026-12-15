@@ -1,0 +1,8 @@
+COUNT 5
+S1:Zero:0
+S2:Ninety:90
+S3:Hundred:100
+S4:Too high:101
+S5:Negative:-1
+S6:Plus sign:+50
+S7:Space: 50

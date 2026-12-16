@@ -527,7 +527,9 @@ Useful management commands:
 ---------------------------------------------------------------------------
 7. GROUP MEMBERS (fill in before submission)
 ---------------------------------------------------------------------------
-    Member 1 (Project leader) - [Name] - [Student ID]
-    Member 2                  - [Name] - [Student ID]
-    Member 3                  - [Name] - [Student ID]
-    Member 4                  - [Name] - [Student ID]
+    Member 1 (Project leader) - [ Fatma Mohamed Soliman] - [2301166]
+    Member 2                  - [Noor Mohamed Elmansy] -   [2301271]
+    Member 3                  - [Nada Wesam Alhalwany] -   [2301270]     
+    Member 4                  - [Ola Zaher Mohamed]    -   [2301153]
+    Member 5                  - [Ahmed Mohamed ElSayd] -   [2301035] 
+    Member 6                  - [Abdelrahman Adel Abdrabo] - [2301139] 
